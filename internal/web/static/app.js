@@ -2690,7 +2690,12 @@ async function loadOverview(){
     }
     hs.body.append(hgrid);
   }else{
-    hs.body.append(hostCard(d.host||{}));
+    // Single host: the top-level d.cpu/d.mem gauges (from HostSampler) need
+    // to be merged into the host object so hostCard renders CPU/memory panels.
+    const h={...(d.host||{})};
+    if(d.cpu)h.cpu=d.cpu;
+    if(d.mem)h.mem=d.mem;
+    hs.body.append(hostCard(h));
   }
   if(st)hs.body.append(statStrip(st));
   box.append(hs.wrap);

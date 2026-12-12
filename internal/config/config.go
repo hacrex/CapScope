@@ -152,6 +152,25 @@ type Config struct {
 	// break traffic down by country. Empty disables GeoIP (no lookup, no
 	// dependency at runtime).
 	GeoIPDB string
+
+	// Self-backup (P0.1): encrypted backups of CapScope's own SQLite DB +
+	// session file. Mirrors DockNest's self-backup.
+	BackupEnabled       string // BACKUP_ENABLED: "local", "s3", or "" (disabled)
+	BackupStorageDir    string // BACKUP_STORAGE_DIR: local folder for backup files
+	BackupSchedule      string // BACKUP_SCHEDULE: "@hourly", "@daily", "@weekly" (default "@daily")
+	BackupRetainCount   int    // BACKUP_RETAIN_COUNT: how many backups to keep (default 30)
+	BackupVerifyRestores bool  // BACKUP_VERIFY_RESTORES: run integrity_check on each backup
+	BackupKeyPath       string // BACKUP_KEY_PATH: file to store the encryption key (hex)
+	BackupPassphrase    string // BACKUP_PASSPHRASE: passphrase to derive the key via PBKDF2
+
+	// App backup (P0.4): Docker container/application backups like DockNest.
+	AppBackupEnabled    string // APP_BACKUP_ENABLED: "local", "s3", or "" (disabled)
+	AppBackupStorageDir string // APP_BACKUP_STORAGE_DIR: local folder for app backup files
+	AppBackupSchedule   string // APP_BACKUP_SCHEDULE: "@hourly", "@daily", "@weekly" (default "@daily")
+	AppBackupRetain     int    // APP_BACKUP_RETAIN: how many backups per app to keep (default 30)
+	AppBackupWorkDir    string // APP_BACKUP_WORK_DIR: staging directory for building backups
+	AppBackupKeyPath    string // APP_BACKUP_KEY_PATH: file to store the encryption key (hex)
+	AppBackupPassphrase string // APP_BACKUP_PASSPHRASE: passphrase to derive the key via PBKDF2
 }
 
 // Load reads configuration from the environment and validates it.
@@ -220,6 +239,20 @@ func Load() (Config, error) {
 		ArchivePrefix:              env("ARCHIVE_PREFIX", "capscope/"),
 		RetentionHotDays:           envInt("RETENTION_HOT_DAYS", 30, &errs),
 		GeoIPDB:                    env("GEOIP_DB", ""),
+		BackupEnabled:              env("BACKUP_ENABLED", ""),
+		BackupStorageDir:           env("BACKUP_STORAGE_DIR", ""),
+		BackupSchedule:             env("BACKUP_SCHEDULE", "@daily"),
+		BackupRetainCount:          envInt("BACKUP_RETAIN_COUNT", 30, &errs),
+		BackupVerifyRestores:       envBool("BACKUP_VERIFY_RESTORES", true, &errs),
+		BackupKeyPath:              env("BACKUP_KEY_PATH", ""),
+		BackupPassphrase:           os.Getenv("BACKUP_PASSPHRASE"),
+		AppBackupEnabled:           env("APP_BACKUP_ENABLED", ""),
+		AppBackupStorageDir:        env("APP_BACKUP_STORAGE_DIR", ""),
+		AppBackupSchedule:          env("APP_BACKUP_SCHEDULE", "@daily"),
+		AppBackupRetain:            envInt("APP_BACKUP_RETAIN", 30, &errs),
+		AppBackupWorkDir:           env("APP_BACKUP_WORK_DIR", ""),
+		AppBackupKeyPath:           env("APP_BACKUP_KEY_PATH", ""),
+		AppBackupPassphrase:        os.Getenv("APP_BACKUP_PASSPHRASE"),
 	}
 
 	dur := func(key, def string) time.Duration {

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -67,9 +68,12 @@ type Inspect struct {
 	Name         string `json:"Name"`
 	RestartCount int    `json:"RestartCount"`
 	Config       struct {
-		Image  string            `json:"Image"`
-		Tty    bool              `json:"Tty"`
-		Labels map[string]string `json:"Labels"`
+		Image        string            `json:"Image"`
+		Tty          bool              `json:"Tty"`
+		Labels       map[string]string `json:"Labels"`
+		Env          []string          `json:"Env"`
+		User         string            `json:"User"`
+		WorkingDir   string            `json:"WorkingDir"`
 	} `json:"Config"`
 	State struct {
 		Status     string `json:"Status"`
@@ -86,8 +90,17 @@ type Inspect struct {
 	HostConfig struct {
 		Memory        int64 `json:"Memory"`
 		NanoCpus      int64 `json:"NanoCpus"`
+		Binds         []string `json:"Binds"`
+		Privileged    bool     `json:"Privileged"`
+		ReadonlyRootfs bool    `json:"ReadonlyRootfs"`
+		PortBindings  map[string][]struct {
+			HostIP   string `json:"HostIp,omitempty"`
+			HostPort string `json:"HostPort,omitempty"`
+		} `json:"PortBindings,omitempty"`
+		SecurityOpt  []string `json:"SecurityOpt"`
 		RestartPolicy struct {
-			Name string `json:"Name"`
+			Name              string `json:"Name"`
+			MaximumRetryCount int    `json:"MaximumRetryCount"`
 		} `json:"RestartPolicy"`
 	} `json:"HostConfig"`
 }
@@ -400,6 +413,157 @@ func (c *Client) Stats(ctx context.Context, id string, fn func(Stats) error) err
 			return err
 		}
 	}
+}
+
+// Exec runs a command inside a running container and returns its combined stdout/stderr output.
+func (c *Client) Exec(ctx context.Context, id string, cmd []string) ([]byte, error) {
+	// Create the exec instance.
+	type execCreate struct {
+		Cmd          []string `json:"Cmd"`
+		AttachStdout bool     `json:"AttachStdout"`
+		AttachStderr bool     `json:"AttachStderr"`
+		Tty          bool     `json:"Tty"`
+	}
+	body, err := json.Marshal(execCreate{
+		Cmd:          cmd,
+		AttachStdout: true,
+		AttachStderr: true,
+		Tty:          false,
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.postJSON(ctx, c.short, "/containers/"+id+"/exec", body)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var idResp struct{ ID string }
+	if err := json.NewDecoder(resp.Body).Decode(&idResp); err != nil {
+		return nil, err
+	}
+	// Start the exec and attach to output.
+	type execStart struct {
+		Detach bool `json:"Detach"`
+		Tty    bool `json:"Tty"`
+	}
+	startBody, _ := json.Marshal(execStart{Detach: false, Tty: false})
+	connResp, err := c.postRaw(ctx, c.stream, "/exec/"+idResp.ID+"/start", startBody)
+	if err != nil {
+		return nil, err
+	}
+	defer connResp.Body.Close()
+	return io.ReadAll(connResp.Body)
+}
+
+// postJSON sends a JSON POST request.
+func (c *Client) postJSON(ctx context.Context, hc *http.Client, path string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return hc.Do(req)
+}
+
+// postRaw sends a raw POST request (for exec attach, hijacked connection).
+func (c *Client) postRaw(ctx context.Context, hc *http.Client, path string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Upgrade", "tcp")
+	req.Header.Set("Connection", "Upgrade")
+	return hc.Do(req)
+}
+
+// CreateContainer creates a new container from an image with the given config.
+func (c *Client) CreateContainer(ctx context.Context, config ContainerConfig) (string, error) {
+	body, err := json.Marshal(config)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.postJSON(ctx, c.short, "/containers/create", body)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var idResp struct{ ID string }
+	if err := json.NewDecoder(resp.Body).Decode(&idResp); err != nil {
+		return "", err
+	}
+	return idResp.ID, nil
+}
+
+// StartContainer starts a previously created container.
+func (c *Client) StartContainer(ctx context.Context, id string) error {
+	resp, err := c.postJSON(ctx, c.short, "/containers/"+id+"/start", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// StopContainer stops a running container.
+func (c *Client) StopContainer(ctx context.Context, id string, timeout *int) error {
+	path := "/containers/" + id + "/stop"
+	if timeout != nil {
+		path += "?t=" + strconv.Itoa(*timeout)
+	}
+	resp, err := c.postJSON(ctx, c.short, path, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// RemoveContainer removes a container.
+func (c *Client) RemoveContainer(ctx context.Context, id string, force bool) error {
+	path := "/containers/" + id
+	if force {
+		path += "?force=1"
+	}
+	resp, err := c.postJSON(ctx, c.short, path, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// ContainerConfig is the configuration for creating a container.
+type ContainerConfig struct {
+	Image        string            `json:"Image"`
+	Cmd          []string          `json:"Cmd,omitempty"`
+	Env          []string          `json:"Env,omitempty"`
+	HostConfig   *HostConfig       `json:"HostConfig,omitempty"`
+	Labels       map[string]string `json:"Labels,omitempty"`
+	Name         string            `json:"Name,omitempty"`
+	WorkingDir   string            `json:"WorkingDir,omitempty"`
+	User         string            `json:"User,omitempty"`
+	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
+}
+
+// HostConfig is the host configuration for a container.
+type HostConfig struct {
+	Binds           []string `json:"Binds,omitempty"`
+	Memory          int64    `json:"Memory,omitempty"`
+	MemorySwap      int64    `json:"MemorySwap,omitempty"`
+	CPUShares       int64    `json:"CPUShares,omitempty"`
+	CPUPeriod       int64    `json:"CPUPeriod,omitempty"`
+	CPUQuota        int64    `json:"CPUQuota,omitempty"`
+	RestartPolicy   struct {
+		Name              string `json:"Name"`
+		MaximumRetryCount int    `json:"MaximumRetryCount"`
+	} `json:"RestartPolicy,omitempty"`
+	NetworkMode  string `json:"NetworkMode,omitempty"`
+	PortBindings map[string][]struct {
+		HostIP   string `json:"HostIp,omitempty"`
+		HostPort string `json:"HostPort,omitempty"`
+	} `json:"PortBindings,omitempty"`
 }
 
 // Events streams container lifecycle events from since onwards.

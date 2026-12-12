@@ -37,6 +37,11 @@ import (
 	"capscope/internal/logproc"
 	"capscope/internal/store"
 	"capscope/internal/web"
+
+	"capscope/internal/appbackup"
+	"capscope/internal/cleanup"
+	"capscope/internal/hardening"
+	"capscope/internal/update"
 )
 
 // dashTTL is how long an assembled /api/dashboard payload stays fresh. The UI
@@ -105,6 +110,13 @@ type Server struct {
 	dash     dashCache            // short-lived /api/dashboard payload cache
 	dk       *docker.Client       // Docker daemon behind the manager (nil when host info is not wired)
 	host     hostCache            // /info + /system/df cache for /api/overview
+
+	// DockNest parity features.
+	appBackup     *appbackup.Service   // P0.4: app/container backups
+	totpEnabled   bool                 // P0.3: TOTP MFA enabled
+	cleanupScan   *cleanup.Scanner     // P3.1: server cleanup
+	hardeningScan *hardening.Scanner   // P3.2: hardening scorecard
+	updateCheck   *update.Checker      // P3.3: update center
 }
 
 // WithAlerts attaches the alert engine so /api/alerts works.
@@ -118,6 +130,31 @@ func WithUserStore(st *store.Store) func(*Server) { return func(s *Server) { s.s
 
 // WithIncidents attaches the incident store (Phase 5).
 func WithIncidents(st *store.Store) func(*Server) { return func(s *Server) { s.incid = st } }
+
+// WithAppBackup attaches the app/container backup service (P0.4).
+func WithAppBackup(svc *appbackup.Service) func(*Server) {
+	return func(s *Server) { s.appBackup = svc }
+}
+
+// WithTotp enables TOTP multi-factor authentication (P0.3).
+func WithTotp(enabled bool) func(*Server) {
+	return func(s *Server) { s.totpEnabled = enabled }
+}
+
+// WithCleanup attaches the server cleanup scanner (P3.1).
+func WithCleanup(svc *cleanup.Scanner) func(*Server) {
+	return func(s *Server) { s.cleanupScan = svc }
+}
+
+// WithHardening attaches the hardening scorecard scanner (P3.2).
+func WithHardening(svc *hardening.Scanner) func(*Server) {
+	return func(s *Server) { s.hardeningScan = svc }
+}
+
+// WithUpdateCheck attaches the update center checker (P3.3).
+func WithUpdateCheck(svc *update.Checker) func(*Server) {
+	return func(s *Server) { s.updateCheck = svc }
+}
 
 func New(cfg config.Config, st *store.Store, mgr *collector.Manager, h *hub.Hub, log *slog.Logger, opts ...func(*Server)) *Server {
 	s := &Server{cfg: cfg, st: st, mgr: mgr, hub: h, log: log}
@@ -192,6 +229,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/incidents/{id}/state", s.incidentSetState)
 	// Audit log (Phase 7): admin-only append-only trail of security-sensitive actions.
 	mux.HandleFunc("GET /api/audit", s.auditList)
+	// DockNest parity features.
+	mux.HandleFunc("GET /api/update/check", s.updateCheckHandler)
+	mux.Handle("GET /api/hardening/scan", s.requireAdmin(http.HandlerFunc(s.hardeningScanHandler)))
+	mux.Handle("GET /api/cleanup/preview", s.requireAdmin(http.HandlerFunc(s.cleanupPreviewHandler)))
+	mux.HandleFunc("GET /api/appbackup/backups", s.appBackupListHandler)
+	mux.Handle("POST /api/appbackup/backup", s.requireAdmin(http.HandlerFunc(s.appBackupRunHandler)))
 	// Settings: sanitized configuration view (admin only). Secrets are omitted.
 	mux.HandleFunc("GET /api/settings", s.settings)
 	sub, _ := fs.Sub(web.FS, "static")
@@ -442,6 +485,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 
 // login validates username/password against AUTH_USER/AUTH_PASS and issues a
 // bearer token. Body: {"username": "...", "password": "..."}.
+// Rate limiting is enforced by the rateLimit middleware (see security.go).
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.AuthProvider == "proxy" {
 		fail(w, 400, errors.New("AUTH_PROVIDER=proxy — authentication is handled by the reverse proxy setting "+s.cfg.ProxyUserHeader))
@@ -453,6 +497,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.sessions == nil {
+		fail(w, 500, errors.New("sessions not configured"))
 		return
 	}
 	var creds struct {
@@ -2357,4 +2405,83 @@ func metricsTable(mets []store.MetricPoint) string {
 			time.UnixMilli(m.TS).UTC().Format("15:04:05"), m.CPU, float64(m.Mem)/1048576)
 	}
 	return b.String()
+}
+
+// --- DockNest parity API handlers ---
+
+// updateCheckHandler returns the latest update check result (P3.3).
+func (s *Server) updateCheckHandler(w http.ResponseWriter, r *http.Request) {
+	if s.updateCheck == nil {
+		writeJSON(w, map[string]any{"update_available": false, "reason": "update check not configured"})
+		return
+	}
+	result := s.updateCheck.LastResult()
+	if result == nil {
+		// Run a check on demand.
+		result = s.updateCheck.Check(r.Context())
+	}
+	writeJSON(w, result)
+}
+
+// hardeningScanHandler returns hardening reports for all containers (P3.2).
+func (s *Server) hardeningScanHandler(w http.ResponseWriter, r *http.Request) {
+	if s.hardeningScan == nil {
+		http.Error(w, "hardening scanner not configured", http.StatusServiceUnavailable)
+		return
+	}
+	reports, err := s.hardeningScan.ScanAll(r.Context())
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, map[string]any{"reports": reports})
+}
+
+// cleanupPreviewHandler returns reclaimable Docker resources (P3.1).
+func (s *Server) cleanupPreviewHandler(w http.ResponseWriter, r *http.Request) {
+	if s.cleanupScan == nil {
+		http.Error(w, "cleanup scanner not configured", http.StatusServiceUnavailable)
+		return
+	}
+	preview, err := s.cleanupScan.Preview(r.Context())
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, preview)
+}
+
+// appBackupListHandler lists all app backups (P0.4).
+func (s *Server) appBackupListHandler(w http.ResponseWriter, r *http.Request) {
+	if s.appBackup == nil {
+		http.Error(w, "app backup not configured", http.StatusServiceUnavailable)
+		return
+	}
+	backups := s.appBackup.ListBackups()
+	writeJSON(w, map[string]any{"backups": backups})
+}
+
+// appBackupRunHandler runs a backup for a specific app (P0.4).
+func (s *Server) appBackupRunHandler(w http.ResponseWriter, r *http.Request) {
+	if s.appBackup == nil {
+		http.Error(w, "app backup not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		App string `json:"app"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if body.App == "" {
+		fail(w, 400, errors.New("app name is required"))
+		return
+	}
+	b, err := s.appBackup.BackupApp(r.Context(), body.App)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, map[string]any{"backup": b})
 }

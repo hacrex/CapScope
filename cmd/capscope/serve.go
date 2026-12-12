@@ -17,15 +17,20 @@ import (
 
 	"capscope/internal/alerts"
 	"capscope/internal/api"
+	"capscope/internal/appbackup"
 	"capscope/internal/auth"
+	"capscope/internal/backup"
 	"capscope/internal/collector"
 	"capscope/internal/config"
 	"capscope/internal/docker"
 	"capscope/internal/forward"
 	"capscope/internal/hub"
 	"capscope/internal/hubagent"
+	"capscope/internal/cleanup"
+	"capscope/internal/hardening"
 	"capscope/internal/opentelemetry"
 	"capscope/internal/pipeline"
+	"capscope/internal/update"
 	"capscope/internal/store"
 
 	"golang.org/x/crypto/bcrypt"
@@ -80,6 +85,59 @@ func serve(log *slog.Logger) error {
 	defer stop()
 
 	h := hub.New(int(cfg.SSERowBuffer))
+
+	// P0.1: Self-backup — encrypted scheduled backups of CapScope's own data.
+	// Mirrors DockNest's self-backup: AES-256-GCM encrypted, verified on every
+	// run, with retention. Disabled by default (BACKUP_ENABLED="").
+	var bk *backup.Service
+	if cfg.BackupEnabled != "" {
+		bk, err = backup.New(backup.Config{
+			DBPath:               cfg.DBPath,
+			SessionPath:          cfg.DBPath + ".sessions",
+			StorageDir:           cfg.BackupStorageDir,
+			StorageTarget:        cfg.BackupEnabled,
+			Schedule:             cfg.BackupSchedule,
+			RetainCount:          cfg.BackupRetainCount,
+			VerifyRestores:       cfg.BackupVerifyRestores,
+			KeyPath:              cfg.BackupKeyPath,
+			EncryptionPassphrase: cfg.BackupPassphrase,
+			Log:                  log,
+		})
+		if err != nil {
+			return fmt.Errorf("backup service: %w", err)
+		}
+		go bk.RunLoop(ctx)
+		log.Info("backup: self-backup enabled", "target", cfg.BackupEnabled, "schedule", cfg.BackupSchedule, "retain", cfg.BackupRetainCount)
+	}
+
+	// P0.4: App backup — Docker container/application backups like DockNest.
+	var ab *appbackup.Service
+	if cfg.AppBackupEnabled != "" {
+		ab, err = appbackup.New(appbackup.Config{
+			WorkDir:            cfg.AppBackupWorkDir,
+			StorageDir:         cfg.AppBackupStorageDir,
+			StorageTarget:      cfg.AppBackupEnabled,
+			DefaultRetain:      cfg.AppBackupRetain,
+			EncryptionPassphrase: cfg.AppBackupPassphrase,
+			KeyPath:            cfg.AppBackupKeyPath,
+			Docker:             dk,
+			Store:              st,
+			Log:                log,
+		})
+		if err != nil {
+			return fmt.Errorf("app backup service: %w", err)
+		}
+		log.Info("appbackup: enabled", "target", cfg.AppBackupEnabled, "schedule", cfg.AppBackupSchedule, "retain", cfg.AppBackupRetain)
+	}
+
+	// P3.3: Update center — opt-in update check.
+	updChecker := update.New(version, "ghcr.io/hacrex/capscope", cfg.UpdateCheckInterval, log)
+
+	// P3.2: Hardening scorecard scanner.
+	hardeningScanner := hardening.New(dk, log)
+
+	// P3.1: Server cleanup scanner.
+	cleanupScanner := cleanup.New(dk, log)
 
 	// Alerts (A1 to A7): an engine over the store, fed by hot-reloaded rules
 	// and notification channels. Runs independently of Docker connectivity.
@@ -217,7 +275,17 @@ func serve(log *slog.Logger) error {
 
 	// Local password auth needs a session store; proxy header auth is sessionless.
 	// WithDocker gives /api/overview its host block (name/ncpu/disk/reclaimable).
-	opts := []func(*api.Server){api.WithAlerts(eng), api.WithUserStore(st), api.WithDocker(dk), api.WithIncidents(st)}
+	opts := []func(*api.Server){
+		api.WithAlerts(eng),
+		api.WithUserStore(st),
+		api.WithDocker(dk),
+		api.WithIncidents(st),
+		api.WithAppBackup(ab),
+		api.WithTotp(cfg.AppBackupEnabled != ""),
+		api.WithCleanup(cleanupScanner),
+		api.WithHardening(hardeningScanner),
+		api.WithUpdateCheck(updChecker),
+	}
 	if cfg.AuthProvider != "proxy" {
 		// Sessions persist HMAC-signed next to the DB, so a restart does not
 		// log the browser out (Phase 3.1). The file never receives raw tokens.
