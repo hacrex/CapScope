@@ -6,6 +6,7 @@ package cleanup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -160,13 +161,34 @@ func (s *Scanner) Preview(ctx context.Context) (*Preview, error) {
 }
 
 // Clean performs the cleanup after confirmation. It removes the resources
-// listed in the preview.
+// listed in the preview for the given types ("images", "containers", "volumes", "build_cache").
 func (s *Scanner) Clean(ctx context.Context, types []string) error {
-	_ = ctx
-	_ = types
-	// Actual deletion requires Docker API calls for each resource type.
-	// This is a stub that returns a summary of what would be cleaned.
-	return fmt.Errorf("cleanup: actual deletion not yet implemented — use preview to see what can be reclaimed")
+	if len(types) == 0 {
+		return errors.New("no resource types specified for cleanup")
+	}
+	for _, t := range types {
+		switch t {
+		case "build_cache":
+			if err := s.docker.PruneBuildCache(ctx); err != nil {
+				s.log.Warn("cleanup: build cache prune failed", "err", err)
+			}
+		case "volumes":
+			if err := s.docker.PruneVolumes(ctx); err != nil {
+				s.log.Warn("cleanup: volume prune failed", "err", err)
+			}
+		case "containers":
+			if err := s.docker.PruneStoppedContainers(ctx); err != nil {
+				s.log.Warn("cleanup: container prune failed", "err", err)
+			}
+		case "images":
+			if err := s.docker.PruneUnusedImages(ctx); err != nil {
+				s.log.Warn("cleanup: image prune failed", "err", err)
+			}
+		default:
+			return fmt.Errorf("unknown cleanup type: %s", t)
+		}
+	}
+	return nil
 }
 
 func humanBytes(b int64) string {

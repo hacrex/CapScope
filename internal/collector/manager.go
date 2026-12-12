@@ -234,6 +234,9 @@ type ContainerInfo struct {
 	// ("healthy", "unhealthy", "starting", "no"; "" when no health check is
 	// configured). Updated on health_status events.
 	Health string `json:"health,omitempty"`
+	// SwarmNodeID is the Docker Swarm node ID the container runs on
+	// (com.docker.swarm.node.id label). Empty for standalone Docker.
+	SwarmNodeID string `json:"swarm_node_id,omitempty"`
 }
 
 func (m *Manager) Containers(hostID string) []ContainerInfo {
@@ -437,6 +440,7 @@ func (m *Manager) newTracker(ctx context.Context, id string) (*tracker, bool, er
 		hostID:    m.hostID,
 		gitCommit: insp.Config.Labels["org.opencontainers.image.revision"],
 		health:    insp.State.Health.Status,
+		swarmNodeID: insp.Config.Labels["com.docker.swarm.node.id"],
 		tty:       insp.Config.Tty, created: now, started: parseStartedAt(insp.State.StartedAt, now),
 		logDone:    make(chan struct{}),
 		accessOnly: m.excluded(name, app),
@@ -1127,6 +1131,7 @@ func (m *Manager) rebuildTracker(ctx context.Context, id string) *tracker {
 		logDone: make(chan struct{}), cancel: func() {},
 		maxLogs: m.cfg.SnapshotLogLines, maxMets: m.cfg.SnapshotMetricSamples,
 		sizeRW: -1, // historical rebuild: never measured, and never shown live
+		swarmNodeID: insp.Config.Labels["com.docker.swarm.node.id"],
 	}
 	var rows []store.LogRow
 	if m.st != nil {

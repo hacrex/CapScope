@@ -41,6 +41,8 @@ import (
 	"capscope/internal/appbackup"
 	"capscope/internal/cleanup"
 	"capscope/internal/hardening"
+	"capscope/internal/reports"
+	"capscope/internal/safeedit"
 	"capscope/internal/update"
 )
 
@@ -117,6 +119,7 @@ type Server struct {
 	cleanupScan   *cleanup.Scanner     // P3.1: server cleanup
 	hardeningScan *hardening.Scanner   // P3.2: hardening scorecard
 	updateCheck   *update.Checker      // P3.3: update center
+	safeEdit      *safeedit.Editor     // P2.1: safe edit / auto-rollback
 }
 
 // WithAlerts attaches the alert engine so /api/alerts works.
@@ -154,6 +157,11 @@ func WithHardening(svc *hardening.Scanner) func(*Server) {
 // WithUpdateCheck attaches the update center checker (P3.3).
 func WithUpdateCheck(svc *update.Checker) func(*Server) {
 	return func(s *Server) { s.updateCheck = svc }
+}
+
+// WithSafeEdit attaches the safe edit editor (P2.1).
+func WithSafeEdit(svc *safeedit.Editor) func(*Server) {
+	return func(s *Server) { s.safeEdit = svc }
 }
 
 func New(cfg config.Config, st *store.Store, mgr *collector.Manager, h *hub.Hub, log *slog.Logger, opts ...func(*Server)) *Server {
@@ -235,6 +243,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/cleanup/preview", s.requireAdmin(http.HandlerFunc(s.cleanupPreviewHandler)))
 	mux.HandleFunc("GET /api/appbackup/backups", s.appBackupListHandler)
 	mux.Handle("POST /api/appbackup/backup", s.requireAdmin(http.HandlerFunc(s.appBackupRunHandler)))
+	mux.HandleFunc("POST /api/reports", s.reportsCreateHandler)
+	mux.Handle("POST /api/safeedit/apply", s.requireAdmin(http.HandlerFunc(s.safeEditApplyHandler)))
 	// Settings: sanitized configuration view (admin only). Secrets are omitted.
 	mux.HandleFunc("GET /api/settings", s.settings)
 	sub, _ := fs.Sub(web.FS, "static")
@@ -1042,7 +1052,22 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		}
 		conts = filtered
 	}
-	writeJSON(w, map[string]any{"containers": conts})
+	// Group containers by swarm node ID for cross-node visibility.
+	byNode := make(map[string][]collector.ContainerInfo)
+	for _, c := range conts {
+		key := c.SwarmNodeID
+		if key == "" {
+			key = c.HostID
+		}
+		if key == "" {
+			key = "local"
+		}
+		byNode[key] = append(byNode[key], c)
+	}
+	writeJSON(w, map[string]any{
+		"containers": conts,
+		"by_node":    byNode,
+	})
 }
 
 func (s *Server) hosts(w http.ResponseWriter, r *http.Request) {
@@ -2484,4 +2509,46 @@ func (s *Server) appBackupRunHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"backup": b})
+}
+
+// reportsCreateHandler creates a problem report and returns a pre-filled
+// GitHub issue URL (P3.4).
+func (s *Server) reportsCreateHandler(w http.ResponseWriter, r *http.Request) {
+	var body reports.ProblemReport
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if err := body.Validate(); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	url := body.GitHubURL("hacrex/CapScope")
+	writeJSON(w, map[string]any{
+		"url":  url,
+		"body": body.String(),
+	})
+}
+
+// safeEditApplyHandler applies a safe edit to a container (P2.1).
+func (s *Server) safeEditApplyHandler(w http.ResponseWriter, r *http.Request) {
+	if s.safeEdit == nil {
+		http.Error(w, "safe edit not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var body safeedit.Change
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if body.ContainerID == "" {
+		fail(w, 400, errors.New("container_id is required"))
+		return
+	}
+	result, err := s.safeEdit.Apply(r.Context(), body)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, map[string]any{"result": result})
 }

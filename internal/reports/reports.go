@@ -70,6 +70,11 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
+// String returns the formatted report body.
+func (r *ProblemReport) String() string {
+	return r.buildBody()
+}
+
 // Validate checks that the report has required fields.
 func (r *ProblemReport) Validate() error {
 	if r.Category == "" {

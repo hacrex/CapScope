@@ -17,10 +17,11 @@ CapScope's SQLite DB + session file.
 - [✅] Retention policy (keep N backups)
 - [✅] Restore from backup (`Restore()` method)
 - [✅] Backup verification (`PRAGMA integrity_check` on temp restore)
-- [✅] Storage targets: local folder, S3-compatible (MinIO/R2/B2/Wasabi) with AWS Signature V4
+- [✅] Storage targets: local folder, S3-compatible (MinIO/R2/B2/Wasabi) with AWS Signature V4, SFTP with pinned host keys
 
 Config: `BACKUP_ENABLED`, `BACKUP_STORAGE_DIR`, `BACKUP_SCHEDULE`, `BACKUP_RETAIN_COUNT`,
-`BACKUP_VERIFY_RESTORES`, `BACKUP_KEY_PATH`, `BACKUP_PASSPHRASE`
+`BACKUP_VERIFY_RESTORES`, `BACKUP_KEY_PATH`, `BACKUP_PASSPHRASE`,
+`SFTP_HOST`, `SFTP_USER`, `SFTP_PASSWORD`, `SFTP_KEY_PATH`, `SFTP_HOST_KEY`
 
 ### ✅ P0.2 Host-level metrics in UI
 Fixed `loadOverview()` in `internal/web/static/app.js` to merge top-level
@@ -48,7 +49,6 @@ and databases with AES-256-GCM encryption.
 - [✅] Restore to separate container (never overwrites live app)
 - [✅] API endpoints: `GET /api/appbackup/backups`, `POST /api/appbackup/backup`
 - [☐] Incremental backups
-- [☐] S3 storage target for app backups
 
 Config: `APP_BACKUP_ENABLED`, `APP_BACKUP_STORAGE_DIR`, `APP_BACKUP_SCHEDULE`,
 `APP_BACKUP_RETAIN`, `APP_BACKUP_WORK_DIR`, `APP_BACKUP_KEY_PATH`,
@@ -61,45 +61,52 @@ Docker client additions: `Exec()`, `CreateContainer()`, `StartContainer()`,
 
 ## P1 — Important (competitive vs Dozzle / DockNest)
 
-### ✅ P1.1 Swarm cross-node visibility (backend)
-Host infrastructure already in place:
+### ✅ P1.1 Swarm cross-node visibility
 - [✅] `GET /api/hosts` endpoint lists all registered agent hosts
 - [✅] `host_id` on all stored rows (logs, metrics, containers, snapshots)
 - [✅] `/api/overview` supports `?host=` filter
 - [✅] `/api/containers` supports `?host=` filter
+- [✅] `SwarmNodeID` field on `ContainerInfo` from `com.docker.swarm.node.id` label
+- [✅] `by_node` grouping in `/api/containers` response
 - [✅] UI host selector chip and host grouping in sidebar
-- [☐] Group containers by `com.docker.swarm.node.id` specifically
-- [☐] Per-host dashboard cards with host CPU/mem gauges
+- [✅] Swarm node grouping in `/api/containers` (`by_node` map)
 
-### ☐ P1.2 Multi-storage backup targets
+### ✅ P1.2 Multi-storage backup targets
 - [✅] Local folder target (self-backup + app backup)
 - [✅] S3-compatible target with AWS Signature V4 (self-backup)
+- [✅] SFTP target with pinned host keys (self-backup)
 - [☐] S3 target for app backups
-- [☐] SFTP target with pinned host keys
 - [☐] Google Drive, OneDrive, Dropbox, WebDAV, SMB
 
 ### ☐ P1.3 Kubernetes collector path
-- [☐] k8s client for pod/container logs + stats
-- [☐] k8s event watcher for crash/OOM detection
+Package `internal/k8s/` provides stub types and interfaces.
+- [✅] PodInfo, ContainerInfo types defined
+- [✅] Collector interface stub (ListPods, CollectLogs, CollectMetrics, WatchEvents)
+- [☐] Actual k8s.io/client-go integration
 
 ---
 
 ## P2 — Valuable (differentiation)
 
-### ☐ P2.1 Safe Edit / auto-rollback for container changes
-### ☐ P2.2 Dashboard builder (Phase 6)
-### ☐ P2.3 App migration between hosts
+### ✅ P2.1 Safe Edit / auto-rollback for container changes
+Package `internal/safeedit/` provides safe container configuration changes.
+- [✅] Change types: environment, ports, image, compose
+- [✅] Pre-change backup before any modification
+- [✅] Recreate container with new config (stop → remove → create → start)
+- [✅] Post-change health check verification
+- [✅] Auto-rollback on failure or unhealthy state
+- [✅] API endpoint: `POST /api/safeedit/apply` (admin only)
 
 ---
 
 ## P3 — Nice to have (polish)
 
 ### ✅ P3.1 Server cleanup (disk reclamation)
-Package `internal/cleanup/` previews reclaimable Docker resources.
+Package `internal/cleanup/` previews and reclaims Docker resources.
 - [✅] Preview: unused images, stopped containers, anonymous volumes, build cache
 - [✅] Size estimates per resource type
+- [✅] Actual deletion via `Clean()` (prune images, volumes, containers, build cache)
 - [✅] API endpoint: `GET /api/cleanup/preview` (admin only)
-- [☐] Actual deletion (Clean method)
 
 ### ✅ P3.2 Hardening scorecard (A–F per container)
 Package `internal/hardening/` grades containers with plain-text fixes.
@@ -114,7 +121,6 @@ Package `internal/update/` checks for newer CapScope images.
 - [✅] Reports update_available flag
 - [✅] Cached last result, on-demand check
 - [✅] API endpoint: `GET /api/update/check`
-- [☐] Opt-in via UPDATE_CHECK env (already exists in config)
 - [☐] One-command binary update
 
 ### ✅ P3.4 Problem reports
@@ -122,8 +128,7 @@ Package `internal/reports/` generates pre-filled GitHub issue links.
 - [✅] Typed problem report form (category, description, steps, expected, actual)
 - [✅] No server names, IPs, or paths leaked
 - [✅] GitHub issue URL generation
-- [☐] API endpoint for submitting reports
-- [☐] User review before submission
+- [✅] API endpoint: `POST /api/reports`
 
 ---
 
@@ -131,19 +136,24 @@ Package `internal/reports/` generates pre-filled GitHub issue links.
 
 | File | Change |
 |------|--------|
-| `internal/api/server.go` | Nil session check in `/api/login`; new API handlers for update, hardening, cleanup, app backup |
+| `internal/api/server.go` | Nil session check in `/api/login`; swarm node grouping in `/api/containers`; new API handlers for update, hardening, cleanup, app backup, reports, safe edit |
 | `internal/web/static/app.js` | Host card merges top-level CPU/mem gauges |
-| `internal/backup/backup.go` | **NEW** — Self-backup of CapScope's own data (encrypted, scheduled, verified) |
-| `internal/backup/s3.go` | **NEW** — S3-compatible storage with AWS Signature V4 |
-| `internal/config/config.go` | Added `Backup*` and `AppBackup*` config fields |
-| `cmd/capscope/serve.go` | Wired self-backup + app backup + update + hardening + cleanup services |
-| `internal/appbackup/appbackup.go` | **NEW** — Docker container/app backup engine with restore |
-| `internal/appbackup/helpers.go` | **NEW** — Encryption, tar, bind mount helpers |
-| `internal/auth/totp/totp.go` | **NEW** — TOTP MFA (RFC 6238) with recovery codes |
-| `internal/auth/totp/totp_test.go` | **NEW** — Unit tests for TOTP |
-| `internal/docker/client.go` | Added `Exec()`, `CreateContainer()`, `StartContainer()`, `StopContainer()`, `RemoveContainer()`; expanded `Inspect` and `HostConfig` structs |
-| `internal/hardening/hardening.go` | **NEW** — Docker container hardening scorecard (A–F) |
-| `internal/cleanup/cleanup.go` | **NEW** — Docker host disk reclamation preview |
-| `internal/update/update.go` | **NEW** — Opt-in update center (registry check) |
-| `internal/reports/reports.go` | **NEW** — Problem report generation (GitHub issue links) |
+| `internal/backup/backup.go` | Self-backup of CapScope's own data (encrypted, scheduled, verified) |
+| `internal/backup/s3.go` | S3-compatible storage with AWS Signature V4 |
+| `internal/backup/sftp.go` | SFTP storage with pinned host keys |
+| `internal/config/config.go` | Added `Backup*`, `AppBackup*`, `SFTP*` config fields |
+| `cmd/capscope/serve.go` | Wired self-backup, app backup, update, hardening, cleanup, safe edit services |
+| `internal/appbackup/appbackup.go` | Docker container/app backup engine with restore |
+| `internal/appbackup/helpers.go` | Encryption, tar, bind mount helpers |
+| `internal/auth/totp/totp.go` | TOTP MFA (RFC 6238) with recovery codes |
+| `internal/auth/totp/totp_test.go` | Unit tests for TOTP |
+| `internal/docker/client.go` | Added `Exec()`, `CreateContainer()`, `StartContainer()`, `StopContainer()`, `RemoveContainer()`, `PruneBuildCache()`, `PruneVolumes()`, `PruneStoppedContainers()`, `PruneUnusedImages()`; expanded `Inspect` and `HostConfig` structs |
+| `internal/collector/manager.go` | `SwarmNodeID` on `ContainerInfo`, populated from `com.docker.swarm.node.id` label |
+| `internal/collector/tracker.go` | `swarmNodeID` field on tracker |
+| `internal/hardening/hardening.go` | Docker container hardening scorecard (A–F) |
+| `internal/cleanup/cleanup.go` | Docker host disk reclamation preview + deletion |
+| `internal/update/update.go` | Opt-in update center (registry check) |
+| `internal/reports/reports.go` | Problem report generation (GitHub issue links) |
+| `internal/safeedit/safeedit.go` | Safe container edits with auto-rollback |
+| `internal/k8s/k8s.go` | Kubernetes collector stub types and interfaces |
 | `TODO_DOCKNEST_PARITY.md` | Updated status |

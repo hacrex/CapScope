@@ -534,6 +534,46 @@ func (c *Client) RemoveContainer(ctx context.Context, id string, force bool) err
 	return nil
 }
 
+// PruneBuildCache removes unused build cache.
+func (c *Client) PruneBuildCache(ctx context.Context) error {
+	resp, err := c.postJSON(ctx, c.short, "/build/prune", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// PruneVolumes removes unused volumes.
+func (c *Client) PruneVolumes(ctx context.Context) error {
+	resp, err := c.postJSON(ctx, c.short, "/volumes/prune", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// PruneStoppedContainers removes stopped containers.
+func (c *Client) PruneStoppedContainers(ctx context.Context) error {
+	resp, err := c.postJSON(ctx, c.short, "/containers/prune", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// PruneUnusedImages removes unused images.
+func (c *Client) PruneUnusedImages(ctx context.Context) error {
+	resp, err := c.postJSON(ctx, c.short, "/images/prune", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
 // ContainerConfig is the configuration for creating a container.
 type ContainerConfig struct {
 	Image        string            `json:"Image"`

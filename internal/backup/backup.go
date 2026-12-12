@@ -69,6 +69,12 @@ type Config struct {
 	// VerifyRestores, when true, restores each new backup to a temp copy and
 	// runs SQLite integrity_check before marking it verified.
 	VerifyRestores bool
+	// SFTP settings (used when StorageTarget is "sftp").
+	SFTPHost     string // host:port
+	SFTPUser     string
+	SFTPPassword string
+	SFTPKeyPath  string // path to private key for auth
+	SFTPHostKey  string // pinned SHA-256 host key fingerprint
 	// Log is the logger.
 	Log *slog.Logger
 }
@@ -319,6 +325,8 @@ func (s *Service) write(data []byte, id string) (string, error) {
 		return s.writeLocal(data, id)
 	case "s3":
 		return s.writeS3(data, id)
+	case "sftp":
+		return s.writeSFTP(data, id)
 	default:
 		return "", errors.New("unknown storage target: " + s.cfg.StorageTarget)
 	}
@@ -460,6 +468,8 @@ func (s *Service) read(id string) ([]byte, error) {
 		return os.ReadFile(filepath.Join(s.cfg.StorageDir, id+".capbackup"))
 	case "s3":
 		return s.readS3(id)
+	case "sftp":
+		return s.readSFTP(id)
 	default:
 		return nil, errors.New("read not implemented for target: " + s.cfg.StorageTarget)
 	}
@@ -472,6 +482,8 @@ func (s *Service) delete(id string) error {
 		return os.Remove(filepath.Join(s.cfg.StorageDir, id+".capbackup"))
 	case "s3":
 		return s.deleteS3(id)
+	case "sftp":
+		return s.deleteSFTP(id)
 	default:
 		return errors.New("delete not implemented for target: " + s.cfg.StorageTarget)
 	}

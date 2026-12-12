@@ -28,6 +28,7 @@ import (
 	"capscope/internal/hubagent"
 	"capscope/internal/cleanup"
 	"capscope/internal/hardening"
+	"capscope/internal/safeedit"
 	"capscope/internal/opentelemetry"
 	"capscope/internal/pipeline"
 	"capscope/internal/update"
@@ -138,6 +139,9 @@ func serve(log *slog.Logger) error {
 
 	// P3.1: Server cleanup scanner.
 	cleanupScanner := cleanup.New(dk, log)
+
+	// P2.1: Safe Edit — container configuration changes with auto-rollback.
+	safeEditEditor := safeedit.New(dk, ab, bk, log)
 
 	// Alerts (A1 to A7): an engine over the store, fed by hot-reloaded rules
 	// and notification channels. Runs independently of Docker connectivity.
@@ -285,6 +289,7 @@ func serve(log *slog.Logger) error {
 		api.WithCleanup(cleanupScanner),
 		api.WithHardening(hardeningScanner),
 		api.WithUpdateCheck(updChecker),
+		api.WithSafeEdit(safeEditEditor),
 	}
 	if cfg.AuthProvider != "proxy" {
 		// Sessions persist HMAC-signed next to the DB, so a restart does not
