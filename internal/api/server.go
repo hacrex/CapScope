@@ -197,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/admin/normalize-schema", s.requireAdmin(http.HandlerFunc(s.normalizeSchema)))
 	mux.HandleFunc("GET /api/metrics", s.metrics)
 	mux.HandleFunc("GET /api/metrics/promql", s.metricsPromQL)
+	mux.HandleFunc("GET /api/otlp/metrics", s.otlpMetrics)
 	mux.HandleFunc("GET /api/traces", s.traces)
 	mux.HandleFunc("GET /api/traces/{trace_id}", s.traceByID)
 	mux.HandleFunc("GET /api/snapshots", s.snapshots)
@@ -412,14 +413,6 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// OTELHandler wraps the OTLP receiver's HTTP handler with the same auth
-// middleware as the REST API (session cookie / bearer token or proxy header).
-// OTLP runs on a separate listen address (OTEL_LISTEN) so it doesn't share
-// the main mux.
-func (s *Server) OTELHandler(next http.Handler) http.Handler {
-	return s.auth(next)
 }
 
 // noApps is a non-empty sentinel returned by viewerScope when the user's app
@@ -2006,17 +1999,19 @@ func (s *Server) metricsPromQL(w http.ResponseWriter, r *http.Request) {
 //	GET /api/traces?min_duration=… → traces slower than N ms
 func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	if apps, restricted := s.viewerScope(r); restricted && !appInScope(v.Get("app"), apps) {
-		http.Error(w, "forbidden: choose an assigned application", http.StatusForbidden)
-		return
-	}
 	traceID := v.Get("trace_id")
 	service := v.Get("service")
+	if service == "" {
+		service = v.Get("app")
+	}
+	if (traceID == "" || service != "") && !s.requireScopedApp(w, r, service) {
+		return
+	}
 	minDur := v.Get("min_duration")
 	showErr := v.Get("error") == "true"
 
 	if traceID != "" {
-		spans, err := s.st.QuerySpansByTrace(r.Context(), traceID)
+		spans, err := s.visibleTrace(r, traceID)
 		if err != nil {
 			fail(w, 500, err)
 			return
@@ -2038,21 +2033,10 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Trace list: query by service with optional filters.
-	var spans []store.Span
-	var err error
-	if service != "" {
-		spans, err = s.st.QuerySpansByService(r.Context(), service, 100)
-		if err != nil {
-			fail(w, 500, err)
-			return
-		}
-	} else {
-		// No service filter: return recent traces across all services.
-		spans, err = s.st.QuerySpansByService(r.Context(), "", 100)
-		if err != nil {
-			fail(w, 500, err)
-			return
-		}
+	spans, err := s.st.QuerySpansByService(r.Context(), service, 100)
+	if err != nil {
+		fail(w, 500, err)
+		return
 	}
 	// Group by trace_id for the list view.
 	type traceEntry struct {
@@ -2070,13 +2054,14 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 		entry, ok := byTrace[sp.TraceID]
 		if !ok {
 			entry = &traceEntry{
-				TraceID:  sp.TraceID,
-				Service:  sp.Service,
-				Name:     sp.Name,
-				StartTs:  sp.StartTs,
-				Duration: sp.SpanDurationMs(),
-				Status:   sp.Status,
-				Error:    sp.Status == "error",
+				TraceID:   sp.TraceID,
+				Service:   sp.Service,
+				Name:      sp.Name,
+				StartTs:   sp.StartTs,
+				Duration:  sp.SpanDurationMs(),
+				Status:    sp.Status,
+				SpanCount: 1,
+				Error:     sp.Status == "error",
 			}
 			byTrace[sp.TraceID] = entry
 		} else {
@@ -2116,7 +2101,7 @@ func (s *Server) traceByID(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("trace_id required"))
 		return
 	}
-	spans, err := s.st.QuerySpansByTrace(r.Context(), traceID)
+	spans, err := s.visibleTrace(r, traceID)
 	if err != nil {
 		fail(w, 500, err)
 		return

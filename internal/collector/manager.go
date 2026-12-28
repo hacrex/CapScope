@@ -258,12 +258,6 @@ func (m *Manager) Containers(hostID string) []ContainerInfo {
 // (report only the id/name and hide the rest).
 func (m *Manager) HostID() string { return m.hostID }
 
-// Sink returns this manager's row sink: SQLite+hub in serve mode, or the
-// transport stream in agent mode. The OTLP receiver reuses it so OTLP logs
-// and metrics flow into the same storage and live-tail path as Docker
-// collection.
-func (m *Manager) Sink() Sink { return m.sink }
-
 // HostCurrent returns the newest host CPU% (0-100 of total capacity) and mem%
 // (0-100 of MemTotal) readings, or (0, 0) until the first sample lands.
 func (m *Manager) HostCurrent() (cpu, mem float64) {

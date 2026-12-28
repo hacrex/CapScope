@@ -320,16 +320,17 @@ func serve(log *slog.Logger) error {
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second, // no WriteTimeout: SSE streams are long-lived
 	}
-	// OTLP ingestion (Phase 1): when OTEL_LISTEN is set, expose an OTLP HTTP
-	// receiver at /v1/logs, /v1/metrics, /v1/traces on a separate listen
-	// address. Auth reuses the same session/proxy-header middleware as the
-	// REST API (Phase 1 exit criteria).
+	// Serve OTLP separately from browser sessions and long-lived SSE.
 	if cfg.OTELListen != "" {
-		otlpr := opentelemetry.New(mgr.Sink(), log)
+		otlpr := opentelemetry.New(st, h.Publish)
 		otlpSrv := &http.Server{
 			Addr:              cfg.OTELListen,
-			Handler:           s.OTELHandler(otlpr.Handler()),
-			ReadHeaderTimeout: 10 * time.Second,
+			Handler:           otlpr.Handler(cfg.OTELPath, cfg.OTELIngestToken),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    16 << 10,
 		}
 		otlpLn, err := net.Listen("tcp", cfg.OTELListen)
 		if err != nil {

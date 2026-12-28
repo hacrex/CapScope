@@ -53,7 +53,7 @@ func TestOTLPStorageUpgradeAndRetention(t *testing.T) {
 		t.Fatalf("pruned %d: %v", n, err)
 	}
 	var n int
-	if err := s.r.QueryRow(`SELECT count(*) FROM otlp_log_context`).Scan(&n); err != nil || n != 0 {
+	if err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM otlp_log_context`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("orphaned context rows: %d, %v", n, err)
 	}
 	if n, err := s.Prune(ctx, 24*time.Hour, 24*time.Hour, 0); err != nil || n != 2 {
@@ -64,7 +64,7 @@ func TestOTLPStorageUpgradeAndRetention(t *testing.T) {
 func TestOTLPBatchRollback(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	if _, err := s.w.Exec(`CREATE TRIGGER reject_span BEFORE INSERT ON spans
+	if _, err := s.w.ExecContext(ctx, `CREATE TRIGGER reject_span BEFORE INSERT ON spans
 		WHEN new.name='fail' BEGIN SELECT RAISE(ABORT,'test'); END;
 		CREATE TRIGGER reject_metadata BEFORE INSERT ON otlp_log_context
 		BEGIN SELECT RAISE(ABORT,'test'); END;`); err != nil {
@@ -78,7 +78,7 @@ func TestOTLPBatchRollback(t *testing.T) {
 	}
 	for _, table := range []string{"logs", "spans", "logs_fts"} {
 		var n int
-		if err := s.r.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+		if err := s.r.QueryRowContext(ctx, "SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s contains %d rows after rollback: %v", table, n, err)
 		}
 	}

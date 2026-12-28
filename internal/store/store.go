@@ -348,7 +348,7 @@ func Open(path string) (*Store, error) {
 	r.SetMaxOpenConns(4)
 	s := &Store{w: w, r: r}
 	var hasContainer int
-	if err := w.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('logs') WHERE name='container'`).Scan(&hasContainer); err != nil {
+	if err := w.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM pragma_table_info('logs') WHERE name='container'`).Scan(&hasContainer); err != nil {
 		_ = s.Close()
 		return nil, err
 	}

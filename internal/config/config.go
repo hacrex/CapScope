@@ -129,11 +129,10 @@ type Config struct {
 	OIDCClientID     string // OAuth 2.0 client ID
 	OIDCClientSecret string // OAuth 2.0 client secret
 
-	// OTLP ingestion (Phase 1): when OTEL_LISTEN is set, CapScope exposes an
-	// OTLP HTTP receiver at OTEL_PATH (default "/v1") accepting logs/metrics/
-	// traces from any OTel-instrumented workload.
-	OTELListen string // host:port for the OTLP receiver; empty disables OTLP ingestion
-	OTELPath   string // URL path prefix for OTLP endpoints, default "/v1"
+	// Optional OTLP/HTTP listener with independent write credentials.
+	OTELListen      string
+	OTELPath        string
+	OTELIngestToken string `json:"-"`
 
 	// Logs-to-metrics pipelines (Phase 2): PIPELINES_FILE points at a YAML
 	// file of ingest-time rollup rules, hot-reloaded on change.
@@ -234,6 +233,7 @@ func Load() (Config, error) {
 		OIDCClientSecret:           env("OIDC_CLIENT_SECRET", ""),
 		OTELListen:                 env("OTEL_LISTEN", ""),
 		OTELPath:                   env("OTEL_PATH", "/v1"),
+		OTELIngestToken:            env("OTEL_INGEST_TOKEN", ""),
 		PipelinesFile:              env("PIPELINES_FILE", ""),
 		ArchiveBucket:              env("ARCHIVE_BUCKET", ""),
 		ArchivePrefix:              env("ARCHIVE_PREFIX", "capscope/"),
@@ -344,6 +344,15 @@ func Load() (Config, error) {
 	// A password is only needed for local (password) auth.
 	if c.AuthProvider == "local" && c.AuthPass == "" && !c.AllowNoAuth {
 		errs = append(errs, errors.New("AUTH_PASS is required (set ALLOW_NO_AUTH=true only for local testing)"))
+	}
+	if c.OTELListen != "" {
+		if !regexp.MustCompile(`^[A-Za-z0-9._~+/-]{32,256}={0,2}$`).MatchString(c.OTELIngestToken) {
+			errs = append(errs, errors.New("OTEL_LISTEN requires a dedicated OTEL_INGEST_TOKEN of 32 to 256 bearer token characters"))
+		}
+		c.OTELPath = strings.TrimSuffix(c.OTELPath, "/")
+		if !regexp.MustCompile(`^(/[A-Za-z0-9_-]+)+$`).MatchString(c.OTELPath) {
+			errs = append(errs, errors.New("OTEL_PATH must be an absolute path with simple segments, e.g. /v1"))
+		}
 	}
 	switch c.AccessLog {
 	case "auto", "all", "off":
