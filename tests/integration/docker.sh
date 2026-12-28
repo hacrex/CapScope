@@ -5,6 +5,7 @@ set -euo pipefail
 trap 'echo "Integration check failed at ${BASH_SOURCE[0]}:${LINENO}" >&2' ERR
 cd "$(dirname "$0")/../.."
 project="capscope-ci-$(openssl rand -hex 6)"
+export OTEL_INGEST_TOKEN="$(openssl rand -hex 32)"
 export CAPSCOPE_IMAGE="$project:local"
 export CAPSCOPE_AUTH_PASS="$(openssl rand -hex 24)"
 work=$(mktemp -d)
@@ -23,8 +24,11 @@ trap cleanup EXIT
 cat > "$work/loopback.yml" <<YAML
 services:
   capscope:
-    ports: ["127.0.0.1::8080"]
+    ports: ["127.0.0.1::8080", "127.0.0.1::4318"]
     environment:
+      OTEL_LISTEN: ":4318"
+      OTEL_PATH: "/test/v1"
+      OTEL_INGEST_TOKEN: "$OTEL_INGEST_TOKEN"
       INCLUDE: "^$project-fixture-"
       ACCESS_LOG: "off"
       SNAPSHOT_KINDS: "crash,oom,killed,unhealthy"
@@ -75,5 +79,9 @@ api() {
 }
 api /api/logs | jq -e '.logs | type == "array"' >/dev/null
 echo "Production profile passed startup, health, authentication and SQLite checks"
+# shellcheck source=tests/integration/otlp.sh
+source tests/integration/otlp.sh
 # shellcheck source=tests/integration/crashes.sh
 source tests/integration/crashes.sh
+check_otlp_history
+echo "Verified all OTLP signals after observer recreation"
