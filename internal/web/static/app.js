@@ -3139,6 +3139,7 @@ function muteRule(name,forMs){
 }
 
 addEventListener('DOMContentLoaded',()=>{
+  $('#featuresButton').onclick=()=>$('#featuresDialog').showModal();
   async function checkSession(){
     try{
       const d=await api('/api/session');

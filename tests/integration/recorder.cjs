@@ -30,6 +30,8 @@ async function check() {
     const atDeath = Number(await slider.inputValue());
     assert.ok(atDeath > 0);
     const click = name => card.getByRole('button',{name, exact:true}).click();
+    await page.locator('#featuresButton').click();
+    await page.locator('#featuresDialog').getByRole('button',{name:'Close'}).click();
     await click('Previous');
     assert.equal(Number(await slider.inputValue()),atDeath - 1);
     await click('Next');
@@ -56,6 +58,8 @@ async function check() {
       return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1;
     });
     assert.ok(fits,'The replay card must fit a phone screen');
+    await click('Previous');
+    assert.equal(Number(await slider.inputValue()),atDeath - 1);
     // Existing snapshots still work if the recorder endpoint is unavailable.
     await page.route('**/api/snapshots/' + id + '/recorder',route => route.fulfill({status:503,body:'Unavailable'}));
     await page.reload();

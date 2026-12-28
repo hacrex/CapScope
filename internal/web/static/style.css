@@ -106,7 +106,7 @@ tr.muted td{opacity:0.55;text-decoration:line-through;text-decoration-color:var(
 .toast.ok{border-left-color:var(--ok)}
 .toast.err{border-left-color:var(--err)}
 @keyframes toastIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-main{flex:1;display:flex;min-height:0}
+main{flex:1;display:flex;min-height:0;min-width:0}
 aside{width:240px;border-right:1px solid var(--line);background:var(--bg);overflow:auto;flex:none;padding-bottom:12px;transition:width .15s ease}
 main.narrow aside{width:46px;overflow:hidden}
 main.narrow aside h2{display:none}
@@ -182,8 +182,8 @@ main.narrow aside #appFilter{display:none}
 .badge{font-size:11px;font-weight:600;border-radius:999px;padding:0 7px;line-height:17px;font-variant-numeric:tabular-nums}
 .badge.e{background:var(--err-bg);color:var(--err)}.badge.w{background:var(--warn-bg);color:var(--warn)}
 section.content{flex:1;display:flex;flex-direction:column;min-width:0}
-nav.tabs{display:flex;gap:22px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--bg);flex:none}
-nav.tabs button{background:none;border:0;color:var(--muted);padding:11px 0 10px;cursor:pointer;font:inherit;font-size:13px;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav.tabs{display:flex;overflow-x:auto;gap:22px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--bg);flex:none}
+nav.tabs button{flex:none;background:none;border:0;color:var(--muted);padding:11px 0 10px;cursor:pointer;font:inherit;font-size:13px;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
 nav.tabs button:hover{color:var(--text)}
 nav.tabs button.sel{color:var(--text);border-bottom-color:var(--text)}
 .bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--bg);align-items:center;position:relative}
@@ -371,13 +371,14 @@ h2{font-weight:600;letter-spacing:-.02em}
 .login-card .login-field label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
 .login-card .login-error{color:var(--err);font-size:12px;margin-top:8px;min-height:16px}
 @media (max-width:900px){
-  .login-overlay{flex-direction:column}
+  .login-overlay{flex-direction:column;overflow-y:auto}
   .login-hero{border-right:none;border-bottom:1px solid var(--line);min-height:40vh;padding:40px 32px;justify-content:flex-start}
   .login-form-panel{width:100%;min-height:60vh;padding:40px 32px}
   .login-hero h1{font-size:32px}
   .login-hero p{font-size:15px}
 }
 .product-footer{border-top:1px solid var(--line);background:var(--panel);padding:8px 16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;align-items:center}
+.product-footer>.container{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .product-footer .footer-name{font-weight:600;color:var(--text)}
 .product-footer .footer-tagline{font-size:11px;max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -522,7 +523,9 @@ body.drawer-open #sideScrim{display:block}
 .qb-wrap .qb-chip .qb-x:hover{color:var(--err)}
 
 /* ---- showcase: marketing feature grid ---- */
-.showcase{padding:48px 0;border-top:1px solid var(--line)}
+.showcase{width:min(92vw,1160px);max-height:88vh;overflow:auto;padding:20px 0;background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:12px}
+.showcase::backdrop{background:rgba(0,0,0,.65)}
+.showcase form{text-align:right}
 .showcase .container{max-width:1200px;margin:0 auto;padding:0 20px}
 .showcase-header{text-align:center;margin-bottom:40px}
 .showcase-header h2{font-size:28px;margin:0 0 10px}

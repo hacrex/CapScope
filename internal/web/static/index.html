@@ -161,11 +161,12 @@
 </div>
 
 <!-- Showcase: CapScope capabilities -->
-<section class="showcase">
+<dialog class="showcase" id="featuresDialog" aria-labelledby="featuresTitle">
   <div class="container">
+    <form method="dialog"><button class="b" autofocus>Close</button></form>
     <div class="showcase-header">
-      <h2>Built for container forensics &amp; live observability</h2>
-      <p>One binary, one volume, no external database. Persistent history, crash evidence, and alerting — read-only by design.</p>
+      <h2 id="featuresTitle">CapScope features</h2>
+      <p>Persistent history, crash evidence and alerts in one binary.</p>
     </div>
     <div class="showcase-grid">
       <div class="showcase-card">
@@ -220,8 +221,8 @@
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">💡</div>
-        <h3>Self-healing advice</h3>
-        <p>Crash-specific remediation suggestions — OOM, segfault, restart loop, or bad entrypoint — with copyable fix commands.</p>
+        <h3>Evidence-based assessments</h3>
+        <p>See the facts behind a crash assessment and what to check next. Exit 137 alone leaves the cause unknown.</p>
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">📦</div>
@@ -230,7 +231,7 @@
       </div>
     </div>
   </div>
-</section>
+</dialog>
 
 <!-- Toast notifications -->
 <div id="toasts" aria-live="polite"></div>
@@ -240,9 +241,9 @@
 <div id="loginOverlay" class="login-overlay" style="display:none">
   <!-- Marketing hero — left side -->
   <div class="login-hero">
-    <div class="hero-badge">Container log viewer • Read-only by design</div>
+    <div class="hero-badge">Self-hosted container observability</div>
     <h1>CapScope</h1>
-    <p>Persistent container logs, crash snapshots, access logs, and metrics — one binary, one volume, no external database. Built for teams that need observability without write access to Docker.</p>
+    <p>Investigate a container after it disappears. Replay its last log lines, resource samples and recorded lifecycle events.</p>
   </div>
   <!-- Login form — right side -->
   <div class="login-form-panel">
@@ -273,6 +274,7 @@
       <span class="footer-name">CapScope</span>
       <span class="footer-tagline">Persistent container logs, crash snapshots and metrics — one binary, one volume, no external database.</span>
     </div>
+    <button class="b" id="featuresButton" aria-haspopup="dialog">Features</button>
   </footer>
 </body>
 </html>
