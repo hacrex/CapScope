@@ -68,6 +68,12 @@ address=$(compose port capscope 8080)
 base="http://$address"
 [[ $(curl -fsS --max-time 5 "$base/healthz") == ok ]]
 [[ $(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/api/logs") == 401 ]]
+for asset in app.js recorder.js style.css; do
+    curl -fsS --max-time 5 -o /dev/null "$base/$asset"
+done
+for path in /api/recorder/events /api/snapshots/1/recorder /api/session; do
+    [[ $(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base$path") == 401 ]]
+done
 login() {
     jq -nc '{username:"admin", password:env.CAPSCOPE_AUTH_PASS}' |
         curl -fsS --max-time 10 -H 'Content-Type: application/json' --data-binary @- "$base/api/login" |
@@ -85,3 +91,6 @@ source tests/integration/otlp.sh
 source tests/integration/crashes.sh
 check_otlp_history
 echo "Verified all OTLP signals after observer recreation"
+if [[ -n ${CAPSCOPE_CHROME_PATH:-} ]]; then
+    CAPSCOPE_TEST_URL="$base" CAPSCOPE_SNAPSHOT_ID="$saved_id" node tests/integration/recorder.cjs
+fi

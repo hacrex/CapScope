@@ -312,6 +312,19 @@ func requestToken(r *http.Request) string {
 	return ""
 }
 
+// The login form is part of the embedded SPA. Only its exact static assets
+// are public. Requests for incident data still go through normal auth.
+func loginAsset(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch r.URL.Path {
+	case "/", "/app.js", "/recorder.js", "/style.css":
+		return true
+	}
+	return false
+}
+
 // proxyAuth trusts the identity header set by a reverse proxy in front of
 // CapScope (AUTH_PROVIDER=proxy, PROXY_USER_HEADER=Remote-User by default).
 // Authelia, Authentik, Cloudflare Access and friends set it after their own
@@ -327,7 +340,7 @@ func (s *Server) proxyAuth(next http.Handler) http.Handler {
 		// so authentication stays with the reverse proxy entirely. /s/ share
 		// links are capability links: the token authorizes the redirect, and
 		// the view the SPA then loads is auth-protected as usual.
-		if r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/s/") ||
+		if r.URL.Path == "/healthz" || loginAsset(r) || strings.HasPrefix(r.URL.Path, "/s/") ||
 			strings.HasPrefix(r.URL.Path, "/favicon") {
 			next.ServeHTTP(w, r)
 			return
@@ -367,7 +380,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/s/") ||
+		if r.URL.Path == "/healthz" || loginAsset(r) || strings.HasPrefix(r.URL.Path, "/s/") ||
 			strings.HasPrefix(r.URL.Path, "/favicon") {
 			next.ServeHTTP(w, r)
 			return
@@ -467,7 +480,7 @@ func (s *Server) requireScopedApp(w http.ResponseWriter, r *http.Request, app st
 // requests to /api/oidc/login to start the OIDC flow.
 func (s *Server) oidcAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/s/") ||
+		if r.URL.Path == "/healthz" || loginAsset(r) || strings.HasPrefix(r.URL.Path, "/s/") ||
 			strings.HasPrefix(r.URL.Path, "/favicon") {
 			next.ServeHTTP(w, r)
 			return

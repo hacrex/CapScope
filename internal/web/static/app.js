@@ -602,7 +602,7 @@ async function copyShareLink(days){
 }
 addEventListener('popstate',()=>{const q=new URLSearchParams(location.search);applyURL(q);});
 function applyURL(q){
-  const t=q.get('tab');if(t&&TABS.includes(t)){S.tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('sel',b.dataset.t===t));}
+  const t=q.get('tab')||(currentHash()?'crashes':null);if(t&&TABS.includes(t)){S.tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('sel',b.dataset.t===t));}
   const a=q.get('app');if(a!==null&&a!==S.app){S.app=a;markSidebar();fillReplicas();fillMetricsContainers();updateContainerStat();}
   const h=q.get('host');if(h!==null&&h!==S.host){S.host=h;$('#hostchip').textContent=h||'All hosts';$('#hostchip').style.display='';}
   const r=q.get('range');if(r&&(RANGE_MS[r]||r==='5m')){S.range=r;setRangeChip();}
@@ -1786,14 +1786,17 @@ function insertLiveDeployMarkers(created){
 }
 
 /* ---------- crashes ---------- */
+let crashRequest=0;
 async function loadCrashes(){
+  const request=++crashRequest;
   // incident permalink: #crash=<id> opens that snapshot directly
   const m=location.hash.match(/^#crash=(\d+)$/);
   if(m){await openCrash(m[1]);return;}
   const box=$('#view-crashes');box.innerHTML='';
-  const only=S.crashOnlyApp&&S.app;
+  const only=(S.crashOnlyApp||S.role==='viewer')&&S.app;
   let d;
-  try{d=await api('/api/snapshots?limit=100'+(only?'&app='+encodeURIComponent(S.app):'')+(S.host?'&host='+encodeURIComponent(S.host):''));}catch(e){box.innerHTML='';const err=document.createElement('div');err.className='callout warn';err.textContent='Crashes failed to load: '+(e.message||e);box.append(err);return;}
+  try{d=await api('/api/snapshots?limit=100'+(only?'&app='+encodeURIComponent(S.app):'')+(S.host?'&host='+encodeURIComponent(S.host):''));}catch(e){if(request!==crashRequest)return;box.innerHTML='';const err=document.createElement('div');err.className='callout warn';err.textContent='Crashes failed to load: '+(e.message||e);box.append(err);return;}
+  if(request!==crashRequest)return;
   if(!d||!Array.isArray(d.snapshots)){console.warn('capscope: unexpected /api/snapshots shape',d);return;}
   const bar=document.createElement('div');bar.style.marginBottom='12px';
   const lab=document.createElement('label');lab.className='chk';
@@ -1849,13 +1852,33 @@ function crashTimeline(snaps){
   return wrap;
 }
 async function openCrash(id){
-  let s;
-  try{s=await api('/api/snapshots/'+id);}catch(e){const box=$('#view-crashes');box.innerHTML='';const err=document.createElement('div');err.className='callout warn';err.textContent='Crash failed to load: '+(e.message||e);box.append(err);return;}
-  const box=$('#view-crashes');box.innerHTML='';
+  const request=++crashRequest;
+  const path='/api/snapshots/'+encodeURIComponent(id);
+  let recording=null,s;
+  try{
+    recording=await api(path+'/recorder');
+    s=recording.snapshot;
+  }catch(e){
+    try{s=await api(path);}catch(err){
+      if(request!==crashRequest)return;
+      const message=document.createElement('div');
+      message.className='callout warn';
+      message.textContent='Incident unavailable. '+(err.message||err);
+      $('#view-crashes').replaceChildren(message);
+      return;
+    }
+  }
+  if(request!==crashRequest||S.tab!=='crashes')return;
+  s.logs=s.logs||[];
+  s.metrics=s.metrics||[];
+  const report=recording?.explanation||s.explanation;
+  const box=$('#view-crashes');box.replaceChildren();
+  history.replaceState(null,'',location.pathname+location.search+'#crash='+s.id);
+  box.scrollTop=0;
   // v0.7-D: incident card layout — action bar, summary, kv grid, chart, logs.
   const card=document.createElement('div');card.className='incident';
   const ibar=document.createElement('div');ibar.className='ibar';
-  const back=document.createElement('button');back.className='b';back.textContent='← Back to list';back.onclick=()=>{location.hash='';loadCrashes();};
+  const back=document.createElement('button');back.className='b';back.textContent='← Back to list';back.onclick=()=>{history.replaceState(null,'',location.pathname+location.search);loadCrashes();};
   const dl=document.createElement('a');dl.className='b';dl.href='/api/snapshots/'+id+'/export';dl.textContent='Download Markdown';dl.style.textDecoration='none';
   // Phase 6.3: self-contained HTML incident export (no assets, pastes into a ticket).
   const dlh=document.createElement('a');dlh.className='b';dlh.href='/api/snapshots/'+id+'/incident.html';dlh.textContent='Export HTML';dlh.style.textDecoration='none';
@@ -1865,7 +1888,7 @@ async function openCrash(id){
   // v0.7: shareable incident permalink + copy-link
   const link=document.createElement('a');link.href='#crash='+s.id;link.textContent='Permalink';
   const cp=document.createElement('button');cp.className='b';cp.textContent='Copy link';
-  cp.onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+location.pathname+'#crash='+s.id);cp.textContent='Copied ✓';toast('Incident link copied','ok');setTimeout(()=>cp.textContent='Copy link',1500);}catch(e){prompt('Copy this incident link:',location.origin+location.pathname+'#crash='+s.id);}};
+  cp.onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+location.pathname+'?tab=crashes#crash='+s.id);cp.textContent='Copied ✓';toast('Incident link copied','ok');setTimeout(()=>cp.textContent='Copy link',1500);}catch(e){prompt('Copy this incident link:',location.origin+location.pathname+'?tab=crashes#crash='+s.id);}};
   // v0.7-D: one-click "copy as Markdown" of the whole incident for pasting into chat/tickets
   const cm=document.createElement('button');cm.className='b';cm.textContent='Copy as Markdown';
   cm.onclick=async()=>{
@@ -1875,28 +1898,26 @@ async function openCrash(id){
       '- Container: '+s.container+(s.image?' · image '+s.image:''),
       '- Uptime before death: '+s.uptime_sec+'s · restart count '+s.restart_count,
       '- Memory limit: '+(s.mem_limit?mib(s.mem_limit):'none'),
-      s.restarts_window>=2?'- ⚠ Restart loop: '+s.restarts_window+' deaths in window':'',
+      s.restarts_window>=2?'- Repeated exits · '+s.restarts_window+' deaths in window':'',
       s.deploy?'- Last deploy: '+(s.deploy.version||'')+' at '+fmtDT(s.deploy.ts)+' ('+Math.round((s.ts-s.deploy.ts)/60000)+'m before crash)':'',
       s.error?'- Docker error: '+s.error:'',
-      '',s.summary,'','```',...s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='e'?'err':'out'} ${l.line}`),'```',
-      location.origin+location.pathname+'#crash='+s.id
+      report?report.confidence+' · '+report.conclusion:s.summary,
+      ...(report?.evidence||[]).map(item=>'- '+item.detail),
+      ...(report?.checks||[]).map(item=>'- '+item.action+'. '+item.detail),
+      '','```',...s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='e'?'err':'out'} ${l.line}`),'```',
+      location.origin+location.pathname+'?tab=crashes#crash='+s.id
     ].filter(x=>x!=='').join('\n');
     try{await navigator.clipboard.writeText(md);cm.textContent='Copied ✓';toast('Incident copied as Markdown','ok');setTimeout(()=>cm.textContent='Copy as Markdown',1500);}
     catch(e){prompt('Copy the incident Markdown:',md);}
   };
-  // Crash card action buttons (demo parity): Logs before crash + Snapshot.
-  // Restart container is intentionally omitted — CapScope is read-only toward Docker.
-  const lbs=document.createElement('button');lbs.className='b';lbs.textContent='Logs before crash';
-  lbs.onclick=()=>{location.hash='';setTab('logs');setTimeout(()=>{S.app=s.app;selectApp(s.app);const p=params({limit:500,before_id:0,since_id:0},s.container);$('#q').value='container:'+s.container;show();},80);};
-  const sn=document.createElement('button');sn.className='b';sn.textContent='Snapshot';
-  sn.onclick=async()=>{try{const d=await api('/api/snapshots/'+id+'/incident.html');const blob=new Blob([d],{type:'text/html'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='capscope-incident-'+s.id+'.html';a.click();URL.revokeObjectURL(url);toast('Incident snapshot downloaded','ok');}catch(e){toast('Snapshot download failed: '+(e.message||e),'err');}};
-  ibar.append(back,cp,cm,dl,dlh,sh,link,lbs,sn);
-  const h=document.createElement('h2');h.textContent=`${s.app}: ${s.kind.replace('_',' ')} (exit ${s.exit_code})`;
+  ibar.append(back,cp,cm,dl,dlh,sh,link);
+  const h=document.createElement('h2');
+  h.textContent=s.app+' · '+s.kind.replaceAll('_',' ')+(s.kind==='unhealthy'?'':' · exit '+s.exit_code);
   const sum=document.createElement('div');sum.className='sum';sum.textContent=s.summary;
   const kv=document.createElement('div');kv.className='kv';
   const cells=[['Time',fmtDT(s.ts)],['Container',s.container],['Image',s.image],['Uptime',s.uptime_sec+'s'],['Restart count',s.restart_count],['Memory limit',s.mem_limit?mib(s.mem_limit):'none'],['Docker error',s.error||'none']];
   if(s.die_ts)cells.splice(1,0,['Died at',fmtDT(s.die_ts)]);
-  if(s.restarts_window>=2)cells.push(['Deaths in window',s.restarts_window+' — restart loop']);
+  if(s.restarts_window>=2)cells.push(['Deaths in window',String(s.restarts_window)]);
   if(s.deploy){
     const gapMs=s.ts-s.deploy.ts,gap=Math.round(gapMs/60000);
     const near=gapMs<15*60000; // deploy within 15 min before the crash
@@ -1906,29 +1927,26 @@ async function openCrash(id){
     cells.push(['Git commit',s.git_commit.slice(0,12)]);
   }
   cells.forEach(([k,v])=>{const a=document.createElement('b'),b=document.createElement('span');a.textContent=k;b.textContent=v;kv.append(a,b);});
-  const chart=document.createElement('div');chart.className='card';chart.innerHTML='<h3>Memory before death</h3><canvas id="cs"></canvas>';
+  const chart=document.createElement('div');chart.className='card';chart.innerHTML='<h3>Captured memory samples</h3><canvas id="cs"></canvas>';
   const lh=document.createElement('h3');lh.textContent=`Last ${s.logs.length} log lines`;lh.style.color='var(--muted)';
   const pre=document.createElement('pre');pre.className='logbox';
   pre.textContent=s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='e'?'err':'out'} ${l.line}`).join('\n');
-  // Self-healing advice
-  let advDiv;
-  try{
-    const adv=await api('/api/advice/'+id);
-    if(adv&&adv.advice&&adv.advice.length){
-      const ah=document.createElement('h3');ah.textContent='Suggested remediation';ah.style.color='var(--muted)';
-      advDiv=document.createElement('div');advDiv.className='card';advDiv.style.marginTop='16px';
-      adv.advice.forEach(a=>{
-        const sevClass=a.severity==='high'?'bad':(a.severity==='medium'?'warn':'ok');
-        const item=document.createElement('div');item.className='card';item.style.padding='12px';item.style.marginBottom='8px';
-        item.innerHTML=`<div style=\"display:flex;justify-content:space-between;align-items:flex-start\"><span style=\"font-weight:600\">${a.action}</span><span class=\"badge ${sevClass}\">${a.severity}</span></div><div style=\"font-size:12px;color:var(--muted);margin-top:4px\">${a.detail}</div>${a.command?'<div style=\"font-family:monospace;font-size:11px;margin-top:4px;background:#f6f8fa;padding:6px;border-radius:4px\">$ '+a.command+'</div>':''}`;
-        advDiv.append(item);
-      });
-      advDiv.prepend(ah);
-    }
-  }catch(e){/* advice is best-effort */ }
-  card.append(ibar,h,sum,kv);
-  if(advDiv)card.append(advDiv);
-  card.append(chart,lh,pre);
+  card.append(ibar,h);
+  if(report)card.append(CapScopeRecorder.assessment(report));
+  else card.append(sum);
+  if(recording){
+    card.append(CapScopeRecorder.replay(recording,fmtTime,mib));
+  }else{
+    const note=document.createElement('p');
+    note.className='rec-note';
+    note.textContent='The recorder is unavailable. Showing the stored snapshot.';
+    card.append(note);
+  }
+  const detail=document.createElement('details');
+  detail.className='rec-checks';
+  const title=document.createElement('summary');title.textContent='Container details';
+  detail.append(title,kv);
+  card.append(detail,chart,lh,pre);
   box.append(card);pre.scrollTop=pre.scrollHeight;
   draw($('#cs'),s.metrics,'mem',v=>mib(v),'mem_limit');
 }
@@ -3121,12 +3139,13 @@ addEventListener('DOMContentLoaded',()=>{
     e.preventDefault();
     const err=$('#loginError');err.style.display='none';
     try{
-      const d=await api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      await api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         username:$('#loginUser').value,password:$('#loginPass').value
       })});
       $('#loginUser').value='';$('#loginPass').value='';
-      hideLogin();
-      refreshApps().then(()=>{crashChip();show();});
+      // Re-enter the normal session bootstrap with the new cookie and
+      // preserve the incident permalink, role and refresh behaviour.
+      location.reload();
     }catch(ex){err.textContent='Invalid username or password.';err.style.display='';}
   };
   $('#loginReveal').onclick=()=>{

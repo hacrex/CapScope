@@ -24,7 +24,9 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - name: Check embedded UI
-        run: node scripts/check-ui.js
+        run: |
+          node scripts/check-ui.js
+          node --test tests/recorder.test.cjs
       - name: Go vet
         run: go vet ./...
       - name: Go tests with the race detector

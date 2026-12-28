@@ -16,5 +16,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify secure startup and real Docker crash evidence
-        run: bash tests/integration/docker.sh
+      - name: Install the browser test driver
+        run: npm install --prefix "$RUNNER_TEMP/capscope-browser" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+      - name: Verify secure startup, Docker crashes and incident replay
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/capscope-browser/node_modules"
+          export CAPSCOPE_CHROME_PATH="$(command -v google-chrome)"
+          test -x "$CAPSCOPE_CHROME_PATH"
+          bash tests/integration/docker.sh
