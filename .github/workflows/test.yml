@@ -5,24 +5,47 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: UI static check (inline script syntax)
+          package-manager-cache: false
+      - name: Check embedded UI
         run: node scripts/check-ui.js
-      - name: go vet
+      - name: Go vet
         run: go vet ./...
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
-        with:
-          version: latest
-      - name: go test
+      - name: Go tests with the race detector
         run: go test -race -count=1 -tags "sqlite_omit_load_extension fts5" ./...
+      - name: Build the static server
+        run: CGO_ENABLED=0 go build -trimpath -tags "sqlite_omit_load_extension fts5" -o "$RUNNER_TEMP/capscope" ./cmd/capscope
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+          # Check changes from the last pre-migration revision. Existing
+          # findings are available with an unfiltered 'make lint'.
+          args: --new-from-rev=0ede7f89e9b4b8afe3872b3b53c5abddb6670c4a
