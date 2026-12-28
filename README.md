@@ -23,6 +23,7 @@ No external database. No Prometheus stack. One container, one volume, one passwo
 | **History after redeploy** | Logs and CPU/memory samples persist in SQLite with age and size retention; search an app's logs long after its container is gone |
 | **Crash snapshots** | Exit code, OOM flag, restart count, uptime, last N log lines, last N metric samples, rule-based plain-language summary, Markdown export for incident handoff |
 | **Restart-loop detection** | Counts deaths per container in a sliding window; flags loops with a `↻` badge in the UI |
+| **[OTLP/HTTP](docs/OTLP.md)** | Optional JSON and protobuf ingestion for logs, spans and named metric points, including gzip and a dedicated write token |
 | **Access-log dashboard** | GoAccess-style panels from your reverse proxy's access logs: status codes, top paths, client IPs (anonymized by default), referrers, hits/errors timeline, CSV export |
 | **Deploy markers** | Record deploys from CI or the UI; markers appear on CPU/memory charts, inline in the log timeline, and on crash details ("Last deploy: v1.4") |
 | **Alerts** | Dead-man (silence), restart loop, metric threshold (with duration), log-pattern rules, and live container-event rules (die/OOM/health/update-available); webhook, Telegram, Slack, Discord, and ntfy channels; `${ENV}` placeholders in channel endpoints |
@@ -152,7 +153,8 @@ make test       # full test suite
 | `OIDC_ISSUER` | none | OIDC issuer URL (required for `oidc` provider) |
 | `OIDC_CLIENT_ID` | none | OAuth 2.0 client ID (required for `oidc` provider) |
 | `OIDC_CLIENT_SECRET` | none | OAuth 2.0 client secret (required for `oidc` provider) |
-| `OTEL_LISTEN` | none | OTLP HTTP receiver listen address (host:port); empty disables OTLP ingestion (Phase 1) |
+| `OTEL_LISTEN` | none | Optional [OTLP HTTP listener](docs/OTLP.md), for example `127.0.0.1:4318` |
+| `OTEL_INGEST_TOKEN` | none | Dedicated write token required when `OTEL_LISTEN` is set. Generate with `openssl rand -hex 32`. |
 | `OTEL_PATH` | `/v1` | URL path prefix for OTLP endpoints (`/v1/logs`, `/v1/metrics`, `/v1/traces`) |
 | `PIPELINES_FILE` | none | Path to a `pipelines.yaml` file of ingest-time log→metric rollup rules, hot-reloaded (Phase 2) |
 | `ARCHIVE_BUCKET` | none | S3/MinIO/local-disk destination for Parquet archive files (Phase 4) |
@@ -373,7 +375,7 @@ Issues and pull requests are welcome. See `docs/` for the PRD, architecture note
 - **v0.14** — Multi-user auth: OIDC SSO (`AUTH_PROVIDER=oidc`) and multi-user/per-app RBAC are **planned, not yet landed**; `AUTH_PROVIDER=proxy` forward-proxy header auth (v0.9) and per-app viewer scopes are implemented. OIDC SSO, users table, user management API, and audit trail on `access` rows are pending (PRD Z4/Z5, GAP-ANALYSIS §2).
 - **v0.15** — MCP server over SQLite: `cmd/capscope mcp` runs an MCP server over stdio with tools `query_logs`, `list_snapshots`, `get_snapshot`, `run_sql`. Session-token authenticated (done).
 - **v0.16** — Agent hub ingestion, Admin application assignments, scoped live SSE/history/export APIs, webhook alert hardening, and `cmd/sse-bench` (done). Per-app viewer RBAC is partially implemented; full multi-user + audit is pending.
-- **Next** — OTLP receiver, logs→metrics pipelines, distributed tracing, Parquet archive tier, incident management, PromQL, fine-grained RBAC, audit log, SAML/LDAP, host-level metrics, GeoIP country labels, health-check-failure snapshots, OIDC. Host-level metrics and GeoIP are **not yet landed**. See `IMPLEMENTATION_PLAN.md` (Phases 0–7) and `GAP-ANALYSIS.md` for the outstanding list.
+- **Next** — logs→metrics pipelines, extended trace visualization, Parquet archive tier, incident management, PromQL, fine-grained RBAC, audit log, SAML/LDAP, host-level metrics, GeoIP country labels, health-check-failure snapshots, OIDC. Host-level metrics and GeoIP are **not yet landed**. See `IMPLEMENTATION_PLAN.md` (Phases 0–7) and `GAP-ANALYSIS.md` for the outstanding list.
 
 ---
 
