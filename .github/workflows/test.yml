@@ -33,6 +33,8 @@ jobs:
         run: go test -race -count=1 -tags "sqlite_omit_load_extension fts5" ./...
       - name: Build the static server
         run: CGO_ENABLED=0 go build -trimpath -tags "sqlite_omit_load_extension fts5" -o "$RUNNER_TEMP/capscope" ./cmd/capscope
+      - name: Verify both Product Hunt demo recordings with the running server
+        run: bash scripts/demo.sh --check
 
   lint:
     runs-on: ubuntu-latest

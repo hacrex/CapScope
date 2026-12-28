@@ -5,12 +5,15 @@
 [![GitHub stars](https://img.shields.io/github/stars/hacrex/CapScope?style=social)](https://github.com/hacrex/CapScope)
 [![GitHub last commit](https://img.shields.io/github/last-commit/hacrex/CapScope)](https://github.com/hacrex/CapScope/commits/main)
 
-> **Persistent container logs, crash snapshots, and metrics in one self-hosted binary.**  
-> Built for self-hosters, homelab brewers, and DevOps engineers who run Docker on one server and need to know *what happened before it died.*
+**Find out what happened before a Docker container disappeared.**
 
-CapScope watches your Docker daemon, stores logs and CPU/memory samples in SQLite, and keeps a crash snapshot every time a container exits non-zero or is OOM killed. When a container is redeployed and disappears, its logs and memory trend are still searchable — unlike live-only log viewers where the evidence dies with the container.
+Two containers exited with code 137. Docker recorded an out-of-memory kill for one and a signal for the other. CapScope keeps the events, last log lines and resource samples in SQLite so you can see what happened after both containers are gone.
 
-No external database. No Prometheus stack. One container, one volume, one password.
+Open **Crashes** and choose an incident. The **Incident Time Machine** puts lifecycle events, logs, CPU, memory and the latest deploy marker in time order. The crash assessment shows which facts support its conclusion and what to check next. Exit 137 alone leaves the cause unknown.
+
+[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md)
+
+One Go binary with an embedded dashboard. No external database is required.
 
 ---
 
@@ -21,7 +24,9 @@ No external database. No Prometheus stack. One container, one volume, one passwo
 | **Live logs** | Per-app sidebar, virtual-scrolled live tail over SSE, pause/follow, load older, split view for up to 4 replicas side by side, click any JSON line to pretty-print it, and a live CPU/memory header chip for the selected container |
 | **Search history** | FTS5 full-text search over persisted logs, regex mode, or raw SQL (`SELECT` over `logs`, `metrics`, `containers`, `snapshots`, `access` via `/api/sql`); filter by level, stream, and replica |
 | **History after redeploy** | Logs and CPU/memory samples persist in SQLite with age and size retention; search an app's logs long after its container is gone |
-| **Crash snapshots** | Exit code, OOM flag, restart count, uptime, last N log lines, last N metric samples, rule-based plain-language summary, Markdown export for incident handoff |
+| **[Container Black Box Recorder](docs/RECORDER.md)** | Record local Docker lifecycle events, including OOM, health changes, signals and removal. Export a bounded incident window as JSON |
+| **Crash snapshots** | Exit code, OOM evidence, restart count, uptime, log tail, captured metrics and suggested checks. Export Markdown or standalone HTML |
+| **Incident Time Machine** | Step through the evidence around a crash, filter by source and return to the moment of failure |
 | **Restart-loop detection** | Counts deaths per container in a sliding window; flags loops with a `↻` badge in the UI |
 | **[OTLP/HTTP](docs/OTLP.md)** | Optional JSON and protobuf ingestion for logs, spans and named metric points, including gzip and a dedicated write token |
 | **Access-log dashboard** | GoAccess-style panels from your reverse proxy's access logs: status codes, top paths, client IPs (anonymized by default), referrers, hits/errors timeline, CSV export |
@@ -92,10 +97,12 @@ docker compose up -d --build
 ```bash
 git clone https://github.com/hacrex/CapScope.git
 cd CapScope
-make run        # http://127.0.0.1:8080 (local testing, no auth)
-make demo       # UI with fake data
-make test       # full test suite
+make demo
 ```
+
+Open [the shop incident](http://127.0.0.1:8080/?tab=crashes#crash=1). The demo uses a temporary database and a disconnected Docker socket. It binds to loopback without a password. Press Ctrl+C to stop it.
+
+For local development, `make test` runs the embedded UI checks, Go vet and race tests. `make run` connects to your local Docker daemon with dashboard authentication disabled on loopback. Use the [Docker integration suite](tests/integration/README.md) on a disposable host to exercise real crashes.
 
 ---
 
@@ -121,6 +128,7 @@ make test       # full test suite
 | `ACCESS_LOG` | `auto` | Access-log parsing: `auto`, `all`, `off` |
 | `ANON_IPS` | `true` | Anonymize client IPs in stored access logs |
 | `GEOIP_DB` | none | Path to a GeoLite2-Country MMDB file; labels parsed access-log rows with a two-letter country code (empty disables GeoIP) |
+| `RECORDER_ENABLED` | `true` | Record local Docker lifecycle events. Disabling collection preserves stored history until retention expires |
 | `SNAPSHOT_KINDS` | `crash,oom,unhealthy` | Which stops create snapshots (`unhealthy` = health-check-failure snapshots, PRD X8) |
 | `SNAPSHOT_LOG_LINES` | `200` | Log lines per crash snapshot |
 | `SNAPSHOT_LOG_RING_MB` | `2` | Per-container in-memory log ring byte budget (MiB) — tune down on memory-constrained hosts |
@@ -342,7 +350,7 @@ stability problem.
 
 ## Contributing
 
-CapScope is a small Go project with no frontend build step — the UI is a single embedded HTML file.
+CapScope embeds HTML, CSS and JavaScript in the Go binary. The dashboard needs no frontend build step.
 
 ```bash
 # run tests

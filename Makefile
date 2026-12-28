@@ -10,16 +10,16 @@ lint:
 
 test:
 	node scripts/check-ui.js
+	node --test tests/recorder.test.cjs
 	go vet ./... && go test -race -count=1 -tags "$(TAGS)" ./...
 
 # Run against the local Docker daemon with auth off (local testing only).
 run:
 	ALLOW_NO_AUTH=true DB_PATH=./data/capscope.db LISTEN=127.0.0.1:8080 go run -tags "$(TAGS)" ./cmd/capscope
 
-# Browse the UI with fake data, no Docker needed for the data itself (a daemon is still pinged at startup).
+# Synthetic exit-137 comparison, isolated from the local Docker socket and data.
 demo:
-	mkdir -p data && rm -f data/demo.db* && go run -tags "$(TAGS)" ./cmd/seed-demo data/demo.db
-	ALLOW_NO_AUTH=true DB_PATH=./data/demo.db LISTEN=127.0.0.1:8080 go run -tags "$(TAGS)" ./cmd/capscope
+	bash scripts/demo.sh
 
 docker:
 	docker build -t capscope:dev .
