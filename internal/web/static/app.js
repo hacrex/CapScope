@@ -239,7 +239,9 @@ async function refreshApps(){
     if(S.sideMode==='containers')renderContainerList(box,appList,a);
     else renderAppList(box,appList,a);
     $('#conn').textContent=`${S.conts.length} containers`;$('#conn').className='chip live';
-    if(S.app===null&&S.selCont===null&&appList.length&&S.tab!=='dashboard')selectApp(appList[0].name);
+    // The crash list and permalinks work across apps. A background refresh
+    // must never choose another app or reset a replay in progress.
+    if(S.app===null&&S.selCont===null&&appList.length&&S.tab!=='dashboard'&&S.tab!=='crashes')selectApp(appList[0].name);
     markSidebar(); // selection may have changed above; keep rows in step
     applyAppFilter(); // re-apply any active sidebar filter after the rebuild
     fillReplicas();fillMetricsContainers();
@@ -393,6 +395,7 @@ function fillMetricsContainers(){
   sel.value=[...sel.options].some(o=>o.value===cur)?cur:'';
 }
 function selectApp(n){
+  if(S.tab==='crashes'&&currentHash())history.replaceState(null,'',location.pathname+location.search);
   S.app=n;S.sel.clear();S.selCont=null;
   markSidebar();
   fillReplicas();fillMetricsContainers();
@@ -577,7 +580,8 @@ function syncURL(){
   if(S.host)p.set('host',S.host); // empty string = All hosts → omit
   if(S.range&&S.range!=='1h')p.set('range',S.range);
   const qs=p.toString();
-  history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);
+  const hash=S.tab!=='crashes'&&currentHash()?'':location.hash;
+  history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+hash);
 }
 /* Expiring share links (V10): a capability token in the DB that opens the
    same view until its TTL lapses; /s/<token> redirects there. The link,
@@ -602,7 +606,14 @@ async function copyShareLink(days){
 }
 addEventListener('popstate',()=>{const q=new URLSearchParams(location.search);applyURL(q);});
 function applyURL(q){
-  const t=q.get('tab')||(currentHash()?'crashes':null);if(t&&TABS.includes(t)){S.tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('sel',b.dataset.t===t));}
+  const t=q.get('tab')||(currentHash()?'crashes':null);if(t&&TABS.includes(t)){
+    S.tab=t;
+    document.querySelectorAll('#tabs button').forEach(b=>{
+      const on=b.dataset.t===t;
+      b.classList.toggle('sel',on);
+      b.setAttribute('aria-selected',String(on));
+    });
+  }
   const a=q.get('app');if(a!==null&&a!==S.app){S.app=a;markSidebar();fillReplicas();fillMetricsContainers();updateContainerStat();}
   const h=q.get('host');if(h!==null&&h!==S.host){S.host=h;$('#hostchip').textContent=h||'All hosts';$('#hostchip').style.display='';}
   const r=q.get('range');if(r&&(RANGE_MS[r]||r==='5m')){S.range=r;setRangeChip();}

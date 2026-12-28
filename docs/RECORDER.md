@@ -4,6 +4,12 @@ The local Docker collector saves lifecycle events to SQLite. Set `RECORDER_ENABL
 
 CapScope records container creation, start, restart, pause, unpause, stop, kill, OOM, exit, removal and health transitions. Entries contain an app, host, container identity, timestamp and the applicable exit code, signal number or health state. Raw labels, environment values, command arguments and exec actions are excluded. The same container include and exclude settings apply.
 
+## Replay an incident
+
+Open **Crashes**, select a snapshot and look for **Incident Time Machine**. **Previous**, **Next** and the slider step through recorded observations. **Play** advances one observation at a time regardless of the interval between samples. Offsets show elapsed time relative to the incident. Resource values come from the most recent sample at or before the selected time. The UI never interpolates across a gap.
+
+Use **Lifecycle**, **Logs**, **Resources** and **Deploys** to filter the list. The incident remains visible under each filter. **Jump to incident** returns to time zero. The default view covers five minutes before and one minute after the incident. **Download JSON** requests a fresh recording and includes the full captured snapshot, which can extend beyond those bounds. An older incident may have only a snapshot and no lifecycle history.
+
 ## Read a recording
 
 Use your existing authenticated dashboard session. Both routes enforce app assignments.
