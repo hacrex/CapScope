@@ -61,6 +61,14 @@ check_snapshot() {
         .exit_code == $code and .oom_killed == $oom and (.summary | length) > 0 and
         any(.logs[]; .line == "fixture ready") and (tostring | contains("fixture-canary") | not)
     ' <<< "$detail" >/dev/null
+    api "/api/snapshots/$snapshot_id/recorder" |
+        jq -e --arg cid "$cid" --argjson code "$expected_exit" '
+            .version == 1 and .enabled and .snapshot.container_id == $cid and
+            all(.events[]; .container_id == $cid) and
+            any(.events[]; .action == "start") and
+            ([.events[] | select(.action == "die" and .exit_code == $code)] | length) == 1 and
+            (tostring | contains("fixture-canary") | not)
+        ' >/dev/null
     echo "Verified $expected_kind, exit $expected_exit, OOM flag $expected_oom"
 }
 
@@ -79,12 +87,15 @@ api "/api/snapshots/$saved_id" | jq -e '
 ' >/dev/null
 wait_api "/api/logs?app=$app" 'any(.logs[]; .line | contains("final marker password=[REDACTED]"))'
 docker rm "$cid" >/dev/null
+wait_api "/api/snapshots/$saved_id/recorder" 'any(.events[]; .action == "destroy")'
 
 # An explicit signal and a real cgroup OOM may have the same exit status.
 start_fixture killed
 docker kill --signal KILL "$cid" >/dev/null
 [[ $(docker inspect -f '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$cid") == 137:false ]]
 check_snapshot killed 137 false
+api "/api/snapshots/$snapshot_id/recorder" |
+    jq -e 'any(.events[]; .action == "kill" and .signal == 9) and all(.events[]; .action != "oom")' >/dev/null
 
 start_fixture oom
 [[ $(docker inspect -f '{{.HostConfig.Memory}}' "$cid") == 67108864 ]]
@@ -92,11 +103,13 @@ release_fixture
 [[ $(timeout 30 docker wait "$cid") == 137 ]]
 [[ $(docker inspect -f '{{.State.OOMKilled}}' "$cid") == true ]]
 check_snapshot oom 137 true
+api "/api/snapshots/$snapshot_id/recorder" | jq -e 'any(.events[]; .action == "oom")' >/dev/null
 
 start_fixture clean
 release_fixture
 [[ $(timeout 30 docker wait "$cid") == 0 ]]
 clean_app=$app
+wait_api "/api/recorder/events?app=$clean_app" 'any(.events[]; .action == "die" and .exit_code == 0)'
 
 # The release file survives restarts of this one container. Its limited
 # restart policy leaves the third failure stopped for deterministic inspection.
@@ -121,6 +134,9 @@ app=$saved_app
 cid=$saved_cid
 check_snapshot crash 42 false
 [[ $snapshot_id == "$saved_id" ]]
+api "/api/snapshots/$saved_id/recorder" |
+    jq -e 'any(.events[]; .action == "destroy") and ([.events[].time_ns] == ([.events[].time_ns] | sort))' >/dev/null
+echo "Verified persisted lifecycle events and recorder redaction"
 api "/api/logs?app=$app&q=marker" | jq -e '
     any(.logs[]; .line | contains("final marker password=[REDACTED]")) and
     (tostring | contains("fixture-canary") | not)

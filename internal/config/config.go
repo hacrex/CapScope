@@ -46,6 +46,7 @@ type Config struct {
 	MaxLineBytes  int
 	Redact        bool
 
+	RecorderEnabled       bool // persist local Docker lifecycle events
 	SnapshotKinds         map[string]bool
 	SnapshotLogLines      int
 	SnapshotLogRingMB     int // per-container in-memory log ring byte budget (MiB)
@@ -194,6 +195,7 @@ func Load() (Config, error) {
 		SnapshotLogRingMB:          envInt("SNAPSHOT_LOG_RING_MB", 2, &errs),
 		SSERowBuffer:               envInt("SSE_SUB_BUFFER_ROWS", 1024, &errs),
 		WriterBuffer:               envInt("SSE_WRITER_BUFFER_ROWS", 2048, &errs),
+		RecorderEnabled:            envBool("RECORDER_ENABLED", true, &errs),
 		SnapshotKinds:              map[string]bool{},
 		RestartLoopCount:           envInt("RESTART_LOOP_COUNT", 3, &errs),
 		AccessLog:                  env("ACCESS_LOG", "auto"),

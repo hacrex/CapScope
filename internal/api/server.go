@@ -200,6 +200,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/otlp/metrics", s.otlpMetrics)
 	mux.HandleFunc("GET /api/traces", s.traces)
 	mux.HandleFunc("GET /api/traces/{trace_id}", s.traceByID)
+	mux.HandleFunc("GET /api/recorder/events", s.recorderEvents)
+	mux.HandleFunc("GET /api/snapshots/{id}/recorder", s.snapshotRecording)
 	mux.HandleFunc("GET /api/snapshots", s.snapshots)
 	mux.HandleFunc("GET /api/snapshots/{id}", s.snapshot)
 	mux.HandleFunc("GET /api/snapshots/{id}/export", s.snapshotExport)

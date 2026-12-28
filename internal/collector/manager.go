@@ -873,6 +873,8 @@ func (m *Manager) handleEvent(ctx context.Context, ev docker.Event) {
 	if ev.Type != "container" {
 		return
 	}
+	ev = normalizeHealth(ev)
+	m.recordLifecycle(ctx, ev)
 	id := ev.Actor.ID
 	// A6: fan alert-relevant lifecycle events into the collector sink (if
 	// wired by main; an event rule decides about firing). The app name comes
@@ -894,7 +896,7 @@ func (m *Manager) handleEvent(ctx context.Context, ev docker.Event) {
 				ce.Container = strings.TrimPrefix(ev.Actor.Attributes["name"], "/")
 			}
 			if ce.App == "" && ce.Container != "" {
-				ce.App, _ = AppName(ce.Container, nil)
+				ce.App, _ = AppName(ce.Container, ev.Actor.Attributes)
 			}
 			if ev.Action == "die" {
 				ce.ExitCode, _ = strconv.Atoi(ev.Actor.Attributes["exitCode"])
@@ -1053,7 +1055,7 @@ func (m *Manager) finishDie(ctx context.Context, t *tracker, id string, exit int
 		// via the transport sink instead of snapshotted locally.
 		return
 	}
-	if ok, _ := m.st.SnapshotExists(ctx, id, "", dieMs); ok {
+	if ok, _ := m.st.SnapshotExists(ctx, id, t.hostID, dieMs); ok {
 		return // this death was already snapshotted (replayed event)
 	}
 	loop := m.deathLoop(ctx, id, dieMs)
@@ -1118,6 +1120,9 @@ func (m *Manager) rebuildTracker(ctx context.Context, id string) *tracker {
 	}
 	name := strings.TrimPrefix(insp.Name, "/")
 	app, replica := AppName(name, insp.Config.Labels)
+	if m.excluded(name, app) {
+		return nil
+	}
 	now := time.Now()
 	t := &tracker{
 		id: id, name: name, app: app, replica: replica, image: insp.Config.Image, hostID: m.hostID,

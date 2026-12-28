@@ -321,6 +321,7 @@ var migrations = []string{
 	 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor);
 	 CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action);`,
 	otlpMigration,
+	recorderMigration,
 }
 
 // Open creates or migrates the database at path.
@@ -2432,6 +2433,7 @@ func (s *Store) Prune(ctx context.Context, logs, metrics, snaps time.Duration) (
 		{"otlp_metrics", "ts", now.Add(-metrics).UnixNano(), metrics},
 		{"spans", "start_ts", now.Add(-logs).UnixNano(), logs},
 		{"snapshots", "ts", now.Add(-snaps).UnixMilli(), snaps},
+		{"container_events", "time_ns", now.Add(-snaps).UnixNano(), snaps},
 		{"access", "ts", now.Add(-logs).UnixMilli(), logs}, // parsed requests share the log retention
 	} {
 		if j.keep <= 0 {
@@ -2479,7 +2481,7 @@ func (s *Store) EnforceSize(ctx context.Context, maxBytes int64) (int64, error) 
 			return deleted, err
 		}
 		trimmed := false
-		for _, table := range []string{"logs", "metrics", "otlp_metrics", "spans", "access", "snapshots", "alerts", "deploys"} {
+		for _, table := range []string{"logs", "metrics", "otlp_metrics", "spans", "access", "container_events", "snapshots", "alerts", "deploys"} {
 			var n int64
 			if err := s.r.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
 				return deleted, err
@@ -2531,6 +2533,7 @@ func (s *Store) PrunePerApp(ctx context.Context, ret map[string]time.Duration) (
 			{"logs", "ts", cutoff},
 			{"otlp_metrics", "ts", cutoff},
 			{"spans", "start_ts", cutoff},
+			{"container_events", "time_ns", cutoff},
 			{"access", "ts", now.Add(-keep).UnixMilli()},
 		} {
 			var query string
@@ -2923,7 +2926,7 @@ func (s *Store) ListDeploys(ctx context.Context, app string, sinceMs, untilMs in
 // "did a deploy just before this crash?".
 func (s *Store) DeployBefore(ctx context.Context, app string, beforeMs int64) (Deploy, error) {
 	var d Deploy
-	err := s.r.QueryRowContext(ctx, `SELECT id,ts,app,version,note FROM deploys WHERE app=? AND ts<=? ORDER BY id DESC LIMIT 1`, app, beforeMs).Scan(&d.ID, &d.TS, &d.App, &d.Version, &d.Note)
+	err := s.r.QueryRowContext(ctx, `SELECT id,ts,app,version,note FROM deploys WHERE app=? AND ts<=? ORDER BY ts DESC, id DESC LIMIT 1`, app, beforeMs).Scan(&d.ID, &d.TS, &d.App, &d.Version, &d.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Deploy{}, nil
 	}
