@@ -16,5 +16,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check Compose defaults and boot the production profile
+      - name: Verify secure startup and real Docker crash evidence
         run: bash tests/integration/docker.sh

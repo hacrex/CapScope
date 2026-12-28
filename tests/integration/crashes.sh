@@ -1,0 +1,128 @@
+# Sourced by docker.sh after verifying the production profile. Each workload
+# has a unique name. Keep the OOM case bounded even on a misconfigured host.
+fixture_image=python:3.13-alpine
+docker pull "$fixture_image" >/dev/null
+fixture_program='
+import os, sys, time
+case = sys.argv[1]
+print("fixture ready", flush=True)
+deadline = time.monotonic() + 75
+while not os.path.exists("/tmp/release"):
+    if time.monotonic() > deadline:
+        sys.exit(70)
+    time.sleep(0.1)
+print("ERROR final marker password=fixture-canary", file=sys.stderr, flush=True)
+if case == "oom":
+    # Touch memory inside the cgroup. Never grow without an upper bound.
+    pages = bytearray(96 * 1024 * 1024)
+    sys.exit(71)
+if case == "loop":
+    time.sleep(3)
+    sys.exit(1)
+sys.exit(0 if case == "clean" else 42)
+'
+
+wait_api() {
+    local route=$1 condition=$2 result
+    for ((attempt=0; attempt<80; attempt++)); do
+        if result=$(api "$route") && jq -e "$condition" <<< "$result" >/dev/null; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    echo "Timed out waiting for $condition at $route" >&2
+    compose logs --tail 25 capscope >&2
+    return 1
+}
+
+start_fixture() {
+    local scenario=$1
+    shift
+    app="$project-fixture-$scenario"
+    cid=$(docker run -d --name "$app" --network none --memory 64m --memory-swap 64m \
+        --pids-limit 32 --cpus 0.5 --label "capscope.integration=$project" \
+        "$@" "$fixture_image" python -c "$fixture_program" "$scenario")
+    wait_api "/api/logs?app=$app" 'any(.logs[]; .line == "fixture ready")'
+}
+
+release_fixture() {
+    docker exec "$cid" touch /tmp/release
+}
+
+check_snapshot() {
+    local expected_kind=$1 expected_exit=$2 expected_oom=$3 detail
+    local path="/api/snapshots?app=$app"
+    wait_api "$path" '(.snapshots | length) == 1'
+    snapshot_id=$(api "$path" | jq -er '.snapshots[0].id')
+    detail=$(api "/api/snapshots/$snapshot_id")
+    jq -e --arg cid "$cid" --arg app "$app" --arg kind "$expected_kind" \
+        --argjson code "$expected_exit" --argjson oom "$expected_oom" '
+        .container_id == $cid and .app == $app and .kind == $kind and
+        .exit_code == $code and .oom_killed == $oom and (.summary | length) > 0 and
+        any(.logs[]; .line == "fixture ready") and (tostring | contains("fixture-canary") | not)
+    ' <<< "$detail" >/dev/null
+    echo "Verified $expected_kind, exit $expected_exit, OOM flag $expected_oom"
+}
+
+# Have the tracker attached and at least one stats sample on disk before exit.
+start_fixture crash
+wait_api "/api/metrics?app=$app&range=15m" '(.points | length) > 0'
+release_fixture
+[[ $(timeout 30 docker wait "$cid") == 42 ]]
+check_snapshot crash 42 false
+saved_id=$snapshot_id
+saved_app=$app
+saved_cid=$cid
+api "/api/snapshots/$saved_id" | jq -e '
+    (.metrics | length) > 0 and
+    any(.logs[]; .stream == "e" and (.line | contains("ERROR final marker password=[REDACTED]")))
+' >/dev/null
+wait_api "/api/logs?app=$app" 'any(.logs[]; .line | contains("final marker password=[REDACTED]"))'
+docker rm "$cid" >/dev/null
+
+# An explicit signal and a real cgroup OOM may have the same exit status.
+start_fixture killed
+docker kill --signal KILL "$cid" >/dev/null
+[[ $(docker inspect -f '{{.State.ExitCode}}:{{.State.OOMKilled}}' "$cid") == 137:false ]]
+check_snapshot killed 137 false
+
+start_fixture oom
+[[ $(docker inspect -f '{{.HostConfig.Memory}}' "$cid") == 67108864 ]]
+release_fixture
+[[ $(timeout 30 docker wait "$cid") == 137 ]]
+[[ $(docker inspect -f '{{.State.OOMKilled}}' "$cid") == true ]]
+check_snapshot oom 137 true
+
+start_fixture clean
+release_fixture
+[[ $(timeout 30 docker wait "$cid") == 0 ]]
+clean_app=$app
+
+# The release file survives restarts of this one container. Its limited
+# restart policy leaves the third failure stopped for deterministic inspection.
+start_fixture loop --restart on-failure:2
+release_fixture
+wait_api "/api/snapshots?app=$app" '(.snapshots | length) == 3'
+api "/api/snapshots?app=$app" | jq -e '
+    .snapshots[0].restarts_window == 3 and
+    all(.snapshots[]; .kind == "crash" and .exit_code == 1) and
+    ([.snapshots[].id] | unique | length) == 3
+' >/dev/null
+api "/api/snapshots?app=$clean_app" | jq -e '(.snapshots | length) == 0' >/dev/null
+echo "Verified restart-loop counts and clean exit exclusion"
+
+# Recreate the observer itself. The original crash container no longer exists.
+compose up -d --no-deps --force-recreate --wait --wait-timeout 90 capscope
+address=$(compose port capscope 8080)
+[[ $address == 127.0.0.1:* ]]
+base="http://$address"
+token=$(login)
+app=$saved_app
+cid=$saved_cid
+check_snapshot crash 42 false
+[[ $snapshot_id == "$saved_id" ]]
+api "/api/logs?app=$app&q=marker" | jq -e '
+    any(.logs[]; .line | contains("final marker password=[REDACTED]")) and
+    (tostring | contains("fixture-canary") | not)
+' >/dev/null
+echo "Verified persisted evidence after removal and observer recreation"

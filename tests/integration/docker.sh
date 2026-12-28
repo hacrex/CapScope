@@ -2,6 +2,7 @@
 # Run on a disposable Linux Docker daemon. Creates a unique project, volume
 # and image. No registry push, personal credentials or existing volumes.
 set -euo pipefail
+trap 'echo "Integration check failed at ${BASH_SOURCE[0]}:${LINENO}" >&2' ERR
 cd "$(dirname "$0")/../.."
 project="capscope-ci-$(openssl rand -hex 6)"
 export CAPSCOPE_IMAGE="$project:local"
@@ -12,6 +13,8 @@ compose() {
         -f deploy/docker-compose.prod.yml -f "$work/loopback.yml" "$@"
 }
 cleanup() {
+    docker ps -aq --filter "label=capscope.integration=$project" |
+        xargs -r docker rm -f >/dev/null 2>&1 || true
     compose down --volumes --timeout 10 >/dev/null 2>&1 || true
     docker image rm "$CAPSCOPE_IMAGE" >/dev/null 2>&1 || true
     rm -rf "$work"
@@ -22,7 +25,9 @@ services:
   capscope:
     ports: ["127.0.0.1::8080"]
     environment:
-      INCLUDE: "^$project-"
+      INCLUDE: "^$project-fixture-"
+      ACCESS_LOG: "off"
+      SNAPSHOT_KINDS: "crash,oom,killed,unhealthy"
       STATS_INTERVAL: "1s"
 YAML
 
@@ -70,3 +75,5 @@ api() {
 }
 api /api/logs | jq -e '.logs | type == "array"' >/dev/null
 echo "Production profile passed startup, health, authentication and SQLite checks"
+# shellcheck source=tests/integration/crashes.sh
+source tests/integration/crashes.sh
