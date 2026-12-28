@@ -7,6 +7,7 @@ import (
 
 func TestOTLPListenerConfig(t *testing.T) {
 	t.Setenv("ALLOW_NO_AUTH", "true")
+	t.Setenv("LISTEN", "127.0.0.1:8080")
 	t.Setenv("OTEL_LISTEN", "")
 	t.Setenv("OTEL_INGEST_TOKEN", "")
 	cfg, err := Load()

@@ -17,6 +17,6 @@ Common to all platforms:
 
 - Set `AUTH_PASS` (a long random password). Without it the server refuses to start.
 - Persist `/data` on a volume — the SQLite database lives there.
-- Give CapScope Docker API access: mount `/var/run/docker.sock`, or (safer, no socket in CapScope) point `DOCKER_HOST` at a read-only socket proxy from [deploy/docker-compose.yml](docker-compose.yml).
+- Give CapScope Docker API access: mount `/var/run/docker.sock`, or (safer, no socket in CapScope) point `DOCKER_HOST` at a read-only socket proxy from [the production profile](PRODUCTION.md).
 - Never scale to more than one replica; each instance would write the same SQLite file.
 - Kubernetes is not supported: CapScope talks to the Docker Engine API, not the kubelet.

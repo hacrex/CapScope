@@ -1,39 +1,33 @@
-# Production Docker Compose for CapScope with read-only socket proxy
-
-This compose file runs CapScope behind `tecnativa/docker-socket-proxy` so the
-Docker socket is read-only (CONTAINERS, EVENTS, PING only — no POST/start/stop).
-
-CapScope itself is NOT exposed publicly; only the reverse proxy should reach it.
-Run CapScope on an internal Docker network.
-
-```yaml
+# See PRODUCTION.md. Only the proxy receives the daemon socket.
 services:
-  # Read-only Docker socket proxy. Exposes only GET endpoints.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
-    container_name: docker-socket-proxy
+    image: ${SOCKET_PROXY_IMAGE:-tecnativa/docker-socket-proxy:lts}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
-      CONTAINERS: 1
-      EVENTS: 1
-      PING: 1
-      POST: 0
-      # Do not expose any other actions (start, stop, restart, kill, remove, etc.)
-    networks:
-      - capscope-internal
-    # Do NOT publish any port — internal only
+      CONTAINERS: "1"
+      EVENTS: "1"
+      PING: "1"
+      VERSION: "1"
+      POST: "0"
+    networks: [engine]
     restart: unless-stopped
 
   capscope:
-    image: ghcr.io/hacrex/capscope:latest
-    container_name: capscope
+    image: ${CAPSCOPE_IMAGE:-ghcr.io/hacrex/capscope:latest}
+    depends_on: [docker-socket-proxy]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
     environment:
-      LISTEN: :8080
+      LISTEN: ":8080"
       DB_PATH: /data/capscope.db
       DOCKER_HOST: tcp://docker-socket-proxy:2375
       AUTH_USER: admin
-      AUTH_PASS: ${CAPSCOPE_AUTH_PASS}   # set in .env — never commit
+      AUTH_PASS: ${CAPSCOPE_AUTH_PASS:?Set CAPSCOPE_AUTH_PASS to a unique password}
       MAX_DB_MB: "2048"
       LOG_RETENTION: 7d
       METRICS_RETENTION: 7d
@@ -41,57 +35,16 @@ services:
       REDACT: "true"
       ACCESS_LOG: auto
       ANON_IPS: "true"
-      UPDATE_CHECK: "true"
+      UPDATE_CHECK: "false"
     volumes:
-      - capscope-data:/data        # SQLite lives here — back this up
-    networks:
-      - capscope-internal
-    # Do NOT publish port publicly — reverse proxy owns TLS + auth exposure
+      - capscope-data:/data
+    networks: [engine, frontend]
     restart: unless-stopped
 
 networks:
-  capscope-internal:
-    driver: bridge
+  engine:
+    internal: true
+  frontend: {}
 
 volumes:
   capscope-data:
-```
-
-### .env (never commit)
-
-```
-CAPSCOPE_AUTH_PASS=<long-random-password>
-```
-
-### Reverse proxy (nginx example)
-
-Terminate TLS here, forward to CapScope on the internal network. Do not buffer
-SSE for `/api/logs/stream`:
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name capscope.example.com;
-
-    ssl_certificate /etc/letsencrypt/live/capscope.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/capscope.example.com/privkey.pem;
-
-    location / {
-        proxy_pass http://capscope:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $remote_addr;
-    }
-
-    # SSE live-tail must not be buffered
-    location /api/logs/stream {
-        proxy_pass http://capscope:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 300s;
-    }
-}
-```

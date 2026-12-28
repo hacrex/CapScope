@@ -5,28 +5,34 @@ CapScope is one Go binary + a Dockerfile + a compose file. Any platform that can
 ## Portainer
 
 1. **Stacks** → **Add stack**, paste the contents of [docker-compose.yml](docker-compose.yml).
-2. Set `AUTH_PASS` to a long random password before exposing the port.
+2. Set the Compose variable `CAPSCOPE_AUTH_PASS` to a unique password. A pasted stack also needs a published `image` in place of the local `build` context.
 3. Deploy. Portainer's own container shows up in the sidebar; exclude it with `EXCLUDE=^portainer` if it is noisy.
 
 ## Plain Docker Compose
 
 ```bash
 cd deploy
+read -rsp 'CapScope admin password: ' CAPSCOPE_AUTH_PASS
+echo
+export CAPSCOPE_AUTH_PASS
 docker compose up -d --build
-# then open http://<host>:8080
+# then open http://127.0.0.1:8080
 ```
 
-`AUTH_PASS` defaults to `change-me` in the compose file — change it before exposing the port.
+For a server, use the [production profile](PRODUCTION.md) with a restricted Docker API proxy.
 
 ## Plain `docker run`
 
 ```bash
-docker run -d --name capscope -p 8080:8080 \
-  -e AUTH_PASS='a long random password' \
+read -rsp 'CapScope admin password: ' AUTH_PASS
+echo
+export AUTH_PASS
+docker run -d --name capscope -p 127.0.0.1:8080:8080 \
+  -e AUTH_PASS \
   -v capscope-data:/data \
   -v /var/run/docker.sock:/var/run/docker.sock \
   --restart unless-stopped \
-  capscope
+  ghcr.io/hacrex/capscope:latest
 ```
 
 ## Swarm / `docker stack deploy`

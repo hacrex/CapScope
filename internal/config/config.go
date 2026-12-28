@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -342,8 +343,20 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("AUTH_PROVIDER must be local, proxy or oidc (got %q)", c.AuthProvider))
 	}
 	// A password is only needed for local (password) auth.
-	if c.AuthProvider == "local" && c.AuthPass == "" && !c.AllowNoAuth {
-		errs = append(errs, errors.New("AUTH_PASS is required (set ALLOW_NO_AUTH=true only for local testing)"))
+	if c.AuthProvider == "local" {
+		switch strings.ToLower(strings.TrimSpace(c.AuthPass)) {
+		case "":
+			if c.AuthPass != "" || !c.AllowNoAuth {
+				errs = append(errs, errors.New("AUTH_PASS is required (set ALLOW_NO_AUTH=true only for local testing)"))
+			} else {
+				host, _, err := net.SplitHostPort(c.Listen)
+				if err != nil || !net.ParseIP(host).IsLoopback() {
+					errs = append(errs, errors.New("ALLOW_NO_AUTH requires a loopback IP in LISTEN, e.g. 127.0.0.1:8080"))
+				}
+			}
+		case "change-me", "changeme":
+			errs = append(errs, errors.New("replace the example AUTH_PASS with a unique password"))
+		}
 	}
 	if c.OTELListen != "" {
 		if !regexp.MustCompile(`^[A-Za-z0-9._~+/-]{32,256}={0,2}$`).MatchString(c.OTELIngestToken) {

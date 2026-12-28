@@ -19,7 +19,7 @@ Set in the service's **Environment** tab:
 | `MAX_DB_MB` | size cap for live data, for example `2048` |
 | `EXCLUDE` | optional; hide Dokploy's own containers, for example `^dkp-` |
 
-The compose file defaults `AUTH_PASS` to `change-me` — **change it** before exposing the app.
+Set `CAPSCOPE_AUTH_PASS` in the Compose environment. The Compose file maps it to `AUTH_PASS`. A Dockerfile service takes `AUTH_PASS` directly.
 
 ## 3. Domain and TLS
 
@@ -36,4 +36,4 @@ In the service settings set the HTTP health check path to `/healthz` (auth-free 
 - **Single node only.** Dokploy runs on Docker Swarm. CapScope reads the host's Docker socket, so in a multi-node Swarm it only sees containers on the node its task is scheduled on. Pin it to the manager/swarm node (or wherever your workloads run) if you have more than one node.
 - **One replica.** Never scale the capscope service beyond 1 — instances would write the same SQLite file.
 - **Storage**: the compose file already declares a named volume `capscope-data` mounted at `/data`. Keep it; the SQLite database lives there.
-- The container runs as `root` on purpose (`docker.sock` needs it). Use the socket-proxy variant from [docker-compose.yml](docker-compose.yml) to drop the socket mount.
+- The container runs as `root` on purpose (`docker.sock` needs it). Use the [restricted socket proxy](PRODUCTION.md) to drop the socket mount.

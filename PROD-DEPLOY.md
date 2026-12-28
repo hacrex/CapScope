@@ -13,7 +13,7 @@ PRD §11 acceptance items plus operational hardening.
 
 ## 2. Authentication & access (required)
 
-- [ ] `AUTH_PASS` set to a strong, unique password (not the default `admin`)
+- [ ] `CAPSCOPE_AUTH_PASS` set to a strong, unique password for [production Compose](deploy/PRODUCTION.md) or `AUTH_PASS` for direct local authentication
 - [ ] `ALLOW_NO_AUTH` NOT set in production
 - [ ] If using `AUTH_PROVIDER=proxy`: CapScope port NOT published publicly; only the reverse proxy reaches it
 - [ ] If using `AUTH_PROVIDER=oidc`: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` configured and tested
@@ -25,7 +25,7 @@ PRD §11 acceptance items plus operational hardening.
 The Docker socket is root-equivalent on the host. Do NOT mount it directly into CapScope in production without a proxy.
 
 - [ ] Deploy `tecnativa/docker-socket-proxy` as a separate container
-- [ ] Proxy exposes only: `CONTAINERS=1`, `EVENTS=1`, `PING=1`, `POST=0`
+- [ ] Proxy exposes only: `CONTAINERS=1`, `EVENTS=1`, `PING=1`, `VERSION=1`, `POST=0`
 - [ ] CapScope mounts NO socket; set `DOCKER_HOST=tcp://<proxy>:2375`
 - [ ] Proxy not exposed on a public port (internal Docker network only)
 

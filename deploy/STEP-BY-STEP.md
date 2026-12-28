@@ -79,14 +79,13 @@ set `DOCKER_HOST=tcp://srv-captain--docker-proxy:2375`. WebSocket support not ne
    `deploy/docker-compose.yml` (it builds from repo root and wires the socket + volume).
    *Or* use a **Dockerfile** service and add the mounts manually in Advanced → Volumes:
    `capscope-data:/data` and `/var/run/docker.sock:/var/run/docker.sock`.
-2. Environment tab: `AUTH_USER`, `AUTH_PASS` (**change the compose default `change-me`**),
+2. Set `CAPSCOPE_AUTH_PASS` for Compose or `AUTH_PASS` for a Dockerfile service,
    optionally `EXCLUDE=^dkp-`, `MAX_DB_MB`.
 3. Add a **Domain** bound to container port `8080`; enable Let's Encrypt/HTTPS.
 4. Health check path: `/healthz` (image also carries a Docker HEALTHCHECK).
 5. Caveats: Dokploy runs on Swarm — CapScope only sees containers on the node its task lands
    on; pin placement to your workload node. Never scale beyond 1 replica. For the safer
-   socket-proxy variant, uncomment the proxy block in `deploy/docker-compose.yml` and set
-   `DOCKER_HOST=tcp://socket-proxy:2375`.
+   socket-proxy variant, see the [production profile](PRODUCTION.md).
 
 ## 4. Dokku
 
@@ -143,7 +142,10 @@ podman run -d --name capscope -p 8080:8080 \
 ## 6. Plain Docker / Portainer (bonus)
 
 ```bash
-cd deploy && docker compose up -d --build    # change AUTH_PASS in the compose file first
+read -rsp 'CapScope admin password: ' CAPSCOPE_AUTH_PASS
+echo
+export CAPSCOPE_AUTH_PASS
+cd deploy && docker compose up -d --build
 ```
 Portainer: Stacks → paste `deploy/docker-compose.yml`. Exclude noise with `EXCLUDE=^portainer`.
 

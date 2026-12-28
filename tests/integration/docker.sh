@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Run on a disposable Linux Docker daemon. Creates a unique project, volume
+# and image. No registry push, personal credentials or existing volumes.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+project="capscope-ci-$(openssl rand -hex 6)"
+export CAPSCOPE_IMAGE="$project:local"
+export CAPSCOPE_AUTH_PASS="$(openssl rand -hex 24)"
+work=$(mktemp -d)
+compose() {
+    docker compose --env-file /dev/null -p "$project" \
+        -f deploy/docker-compose.prod.yml -f "$work/loopback.yml" "$@"
+}
+cleanup() {
+    compose down --volumes --timeout 10 >/dev/null 2>&1 || true
+    docker image rm "$CAPSCOPE_IMAGE" >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+cat > "$work/loopback.yml" <<YAML
+services:
+  capscope:
+    ports: ["127.0.0.1::8080"]
+    environment:
+      INCLUDE: "^$project-"
+      STATS_INTERVAL: "1s"
+YAML
+
+for file in docker-compose.yml deploy/docker-compose.yml deploy/docker-compose.prod.yml; do
+    docker compose --env-file /dev/null -f "$file" config --quiet
+    if CAPSCOPE_AUTH_PASS='' docker compose --env-file /dev/null -f "$file" config --quiet 2>/dev/null; then
+        echo "Missing password accepted in $file" >&2
+        exit 1
+    fi
+    docker compose --env-file /dev/null -f "$file" config --format json | python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+services = config["services"]
+server = services["capscope"]
+if "docker-socket-proxy" in services:
+    proxy = services["docker-socket-proxy"]
+    assert not proxy.get("ports") and not server.get("ports")
+    assert proxy["environment"]["POST"] == "0"
+    assert all(config["networks"][n]["internal"] for n in proxy["networks"])
+    assert all(v["target"] != "/var/run/docker.sock" for v in server["volumes"])
+    assert server["read_only"] and server["user"] == "65532:65532"
+    assert server["environment"]["DOCKER_HOST"] == "tcp://docker-socket-proxy:2375"
+else:
+    assert len(server["ports"]) == 1 and server["ports"][0]["host_ip"] == "127.0.0.1"
+'
+done
+docker build --tag "$CAPSCOPE_IMAGE" .
+if ! compose up -d --wait --wait-timeout 90; then
+    compose logs --tail 30 capscope
+    exit 1
+fi
+address=$(compose port capscope 8080)
+[[ $address == 127.0.0.1:* ]]
+base="http://$address"
+[[ $(curl -fsS --max-time 5 "$base/healthz") == ok ]]
+[[ $(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/api/logs") == 401 ]]
+login() {
+    jq -nc '{username:"admin", password:env.CAPSCOPE_AUTH_PASS}' |
+        curl -fsS --max-time 10 -H 'Content-Type: application/json' --data-binary @- "$base/api/login" |
+        jq -er '.token | select(length > 0)'
+}
+token=$(login)
+api() {
+    curl -fsS --max-time 5 -H "Authorization: Bearer $token" "$base$1"
+}
+api /api/logs | jq -e '.logs | type == "array"' >/dev/null
+echo "Production profile passed startup, health, authentication and SQLite checks"

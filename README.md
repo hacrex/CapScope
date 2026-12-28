@@ -53,41 +53,38 @@ That is the whole idea behind the name, and the marketing site lives at **[capsc
 
 ## Quick start
 
-### Docker (any host)
+### Local Docker
+
+These quick starts bind the dashboard to loopback. They give CapScope access to the Docker daemon, including write operations even with a `:ro` socket mount. For a server, use the [restricted socket proxy and non-root production profile](deploy/PRODUCTION.md).
+
+Choose a unique password and save it in a password manager. For a new volume, run the following in Bash.
 
 ```bash
+read -rsp 'CapScope admin password: ' AUTH_PASS
+echo
+export AUTH_PASS
 docker run -d --name capscope \
-  -p 8080:8080 \
-  -e AUTH_USER=admin \
-  -e AUTH_PASS=change-me \
+  -p 127.0.0.1:8080:8080 \
+  -e AUTH_USER=admin -e AUTH_PASS \
   -v capscope-data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   --restart unless-stopped \
   ghcr.io/hacrex/capscope:latest
+unset AUTH_PASS
 ```
 
-Open `http://localhost:8080` and log in.
+Open [localhost](http://127.0.0.1:8080) and sign in as `admin`. The environment seeds the first admin only. Existing users keep the password stored in their database. Rotate old example credentials in the account before exposing the service.
 
-### With Docker Compose
+### Local Docker Compose
 
-```yaml
-services:
-  capscope:
-    image: ghcr.io/hacrex/capscope:latest
-    ports:
-      - "8080:8080"
-    environment:
-      AUTH_USER: admin
-      AUTH_PASS: change-me
-      MAX_DB_MB: 2048
-      EXCLUDE: "^captain-"
-    volumes:
-      - capscope-data:/data
-      - /var/run/docker.sock:/var/run/docker.sock
-    restart: unless-stopped
+From a checkout of the repository, run the following in Bash. Both quick-start Compose files require `CAPSCOPE_AUTH_PASS` and pass it to CapScope as `AUTH_PASS`.
 
-volumes:
-  capscope-data:
+```bash
+read -rsp 'CapScope admin password: ' CAPSCOPE_AUTH_PASS
+echo
+export CAPSCOPE_AUTH_PASS
+docker compose config --quiet
+docker compose up -d --build
 ```
 
 ### Build from source
@@ -109,8 +106,8 @@ make test       # full test suite
 | `LISTEN` | `:8080` | HTTP listen address |
 | `DB_PATH` | `/data/capscope.db` | SQLite file — must be on a persistent volume |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix://` socket or `tcp://host:port` (socket proxy) |
-| `AUTH_USER` / `AUTH_PASS` | `admin` / none | Basic auth. Server refuses to start without `AUTH_PASS` |
-| `ALLOW_NO_AUTH` | `false` | Set `true` to run without auth (local testing only) |
+| `AUTH_USER` / `AUTH_PASS` | `admin` / none | Local session login. The first admin requires a unique password |
+| `ALLOW_NO_AUTH` | `false` | Local testing only. Requires an explicit loopback `LISTEN` such as `127.0.0.1:8080` when the password is empty |
 | `AUTH_PROVIDER` | `local` | `local` = shared password above; `proxy` = trust `PROXY_USER_HEADER` set by your reverse proxy (Authelia/Authentik/Cloudflare Access). Never expose CapScope's port directly in this mode |
 | `PROXY_USER_HEADER` | `Remote-User` | Which header carries the identity in `proxy` mode (`X-WebAuth-User` works too) |
 | `LOG_RETENTION` | `7d` | Delete logs older than this (`d`, `h`, `m`) |

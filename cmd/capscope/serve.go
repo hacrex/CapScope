@@ -59,12 +59,10 @@ func serve(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if cfg.AuthPass == "" {
-		if cfg.AuthProvider == "proxy" {
-			log.Warn("AUTH_PROVIDER=proxy: trusting the " + cfg.ProxyUserHeader + " header from anyone who reaches this port; publish only the reverse proxy and keep CapScope on an internal network")
-		} else {
-			log.Warn("authentication is disabled (ALLOW_NO_AUTH=true); anyone who can reach this port can read all container logs")
-		}
+	if cfg.AuthProvider == "proxy" {
+		log.Warn("proxy authentication trusts an identity header from every connection. Isolate the listener behind the proxy", "header", cfg.ProxyUserHeader)
+	} else if cfg.AuthProvider == "local" && cfg.AuthPass == "" {
+		log.Warn("local authentication is disabled. Local users can read all container logs")
 	}
 	if dir := filepath.Dir(cfg.DBPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

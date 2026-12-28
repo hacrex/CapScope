@@ -21,7 +21,7 @@ Include:
 
 ## Security Notes
 
-- CapScope requires `AUTH_PASS` to start; it refuses to run without a password unless `ALLOW_NO_AUTH=true` is explicitly set.
+- Local password auth requires `AUTH_PASS`. The development override `ALLOW_NO_AUTH=true` requires a loopback IP in `LISTEN` when the password is empty. See the [production profile](deploy/PRODUCTION.md).
 - CapScope mounts `/var/run/docker.sock`, which is root-equivalent on the host. Use a read-only socket proxy (`tecnativa/docker-socket-proxy`) and HTTPS in production.
 - Secrets (JWTs, bearer tokens, passwords, AWS keys, PEM keys) are masked on ingest via best-effort redaction. Redaction is a heuristic — do not rely on it as your only secret protection.
 - Snapshots never store environment variables or labels.
