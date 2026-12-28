@@ -13,6 +13,16 @@ Use your existing authenticated dashboard session. Both routes enforce app assig
 
 Event `ts` is Unix milliseconds. `time_ns` is an exact nanosecond decimal string so JavaScript clients preserve ordering. The database deduplicates replays by host, container, timestamp and action. The recorder uses the existing snapshot retention, shorter per-app limits and database size budget. A missing event can reflect downtime, filtering, disabled collection, retention or a write failure. Docker has limited event history, so a reconnect cannot guarantee gap-free evidence.
 
+## How CapScope explains an incident
+
+`GET /api/snapshots/{id}`, the recording and `GET /api/advice/{id}` return an `explanation` object. Each report contains a conclusion, confidence, supporting facts and suggested checks. The confidence describes the available evidence for the conclusion. It is independent of severity.
+
+- **Observed** means Docker or the collector recorded the event. A signal before death establishes a signal was sent. It does not identify who sent it.
+- **Inferred** identifies a conventional interpretation of an exit code, such as 139 being consistent with a segmentation fault.
+- **Unknown** leaves the cause open. An isolated exit 137 is insufficient to identify an OOM. An OOM observation is required to recommend a memory investigation as the primary check.
+
+Sampled peaks, error counts, repeated deaths and deploys in the preceding 15 minutes add context. They do not upgrade a possible cause to an observed one. The report never executes a remediation command. Markdown, incident HTML and the rule-based MCP fallback use the same rules. Older snapshots retain their original stored summaries.
+
 ## Upgrade and verification
 
 Take a consistent database backup before upgrading. The additive migration creates `container_events` and indexes without rewriting snapshots. Older snapshots can have empty event histories. To roll back, stop the writer and restore the matching backup and prior image.

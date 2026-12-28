@@ -69,7 +69,20 @@ check_snapshot() {
             ([.events[] | select(.action == "die" and .exit_code == $code)] | length) == 1 and
             (tostring | contains("fixture-canary") | not)
         ' >/dev/null
-    echo "Verified $expected_kind, exit $expected_exit, OOM flag $expected_oom"
+    local assessment
+    case "$expected_kind" in
+        crash) assessment=nonzero_exit ;;
+        killed) assessment=signal ;;
+        oom) assessment=oom ;;
+        *) return 1 ;;
+    esac
+    jq -e --arg code "$assessment" '.explanation.code == $code' <<< "$detail" >/dev/null
+    api "/api/advice/$snapshot_id" | jq -e --arg code "$assessment" '
+        .explanation.code == $code and (.advice | length) > 0 and
+        (if $code == "oom" then .advice[0].category == "memory"
+         else all(.advice[]; .category != "memory") end)
+    ' >/dev/null
+    echo "Verified $expected_kind, exit $expected_exit, OOM flag $expected_oom and assessment $assessment"
 }
 
 # Have the tracker attached and at least one stats sample on disk before exit.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"capscope/internal/diagnosis"
 	"capscope/internal/logproc"
 	"capscope/internal/store"
 )
@@ -52,13 +53,14 @@ func (s *Server) recorderEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 type recording struct {
-	Version   int                    `json:"version"`
-	Enabled   bool                   `json:"enabled"`
-	FromMS    int64                  `json:"from_ms"`
-	ToMS      int64                  `json:"to_ms"`
-	Snapshot  store.Snapshot         `json:"snapshot"`
-	Events    []store.LifecycleEvent `json:"events"`
-	Truncated bool                   `json:"truncated"`
+	Version     int                    `json:"version"`
+	Enabled     bool                   `json:"enabled"`
+	FromMS      int64                  `json:"from_ms"`
+	ToMS        int64                  `json:"to_ms"`
+	Snapshot    store.Snapshot         `json:"snapshot"`
+	Events      []store.LifecycleEvent `json:"events"`
+	Truncated   bool                   `json:"truncated"`
+	Explanation diagnosis.Report       `json:"explanation"`
 }
 
 func window(raw string, fallback time.Duration) (int64, error) {
@@ -99,6 +101,7 @@ func (s *Server) snapshotRecording(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := recording{
+		Explanation: diagnosis.Analyze(sn),
 		Version: 1, Enabled: s.cfg.RecorderEnabled, Snapshot: exportSnapshot(sn),
 		FromMS: max(int64(0), sn.TS-before), ToMS: sn.TS + after,
 		Events: []store.LifecycleEvent{},

@@ -32,7 +32,7 @@ func TestRecordingScopedExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sn := store.Snapshot{TS: 500000, App: "web", Kind: "crash", ContainerID: "one",
+	sn := store.Snapshot{TS: 500000, App: "web", Kind: "crash", ContainerID: "one", ExitCode: 137,
 		Inspect: json.RawMessage(`{"env":"canary"}`), Logs: []store.LogRow{{Line: "password=canary"}}}
 	id, err := st.InsertSnapshot(sn)
 	if err != nil {
@@ -78,7 +78,7 @@ func TestRecordingScopedExport(t *testing.T) {
 	path := "/api/snapshots/" + strconv.FormatInt(id, 10) + "/recorder"
 	w := get(path+"?host=other&container_id=two", 200)
 	var got recording
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Version != 1 ||
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Version != 1 || got.Explanation.Code != "exit_137" ||
 		len(got.Events) != 2 || got.Events[0].Action != "die" || got.Events[1].Action != "destroy" ||
 		got.Snapshot.Deploy == nil || got.Snapshot.Deploy.Version != "v2" ||
 		!strings.Contains(w.Header().Get("Content-Disposition"), ".json") {

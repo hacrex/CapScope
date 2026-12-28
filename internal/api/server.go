@@ -31,6 +31,7 @@ import (
 	"capscope/internal/auth"
 	"capscope/internal/collector"
 	"capscope/internal/config"
+	"capscope/internal/diagnosis"
 	"capscope/internal/docker"
 	"capscope/internal/hub"
 	"capscope/internal/incidents"
@@ -2227,7 +2228,10 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScopedApp(w, r, sn.App) {
 		return
 	}
-	writeJSON(w, sn)
+	writeJSON(w, struct {
+		store.Snapshot
+		Explanation diagnosis.Report `json:"explanation"`
+	}{sn, diagnosis.Analyze(sn)})
 }
 
 // snapshotEnriched loads a snapshot and attaches the newest deploy before the
@@ -2283,7 +2287,16 @@ func SnapshotMarkdown(sn store.Snapshot) string {
 		gap := sn.TS - sn.Deploy.TS
 		fmt.Fprintf(&b, "- Last deploy: %s at %s (%dm before crash)\n", sn.Deploy.Version, time.UnixMilli(sn.Deploy.TS).UTC().Format(time.RFC3339), gap/60000)
 	}
-	fmt.Fprintf(&b, "\n## Summary\n\n%s\n", sn.Summary)
+	report := diagnosis.Analyze(sn)
+	fmt.Fprintf(&b, "\n## Assessment (%s)\n\n%s\n\n", report.Confidence, report.Conclusion)
+	for _, fact := range report.Evidence {
+		fmt.Fprintf(&b, "- **%s** — %s\n", fact.Source, fact.Detail)
+	}
+	b.WriteString("\n## Next checks\n\n")
+	for _, check := range report.Checks {
+		fmt.Fprintf(&b, "- **%s** — %s\n", check.Action, check.Detail)
+	}
+	fmt.Fprintf(&b, "\n## Captured summary\n\n%s\n", sn.Summary)
 	if len(sn.Metrics) > 0 {
 		fmt.Fprintf(&b, "\n## Resource trend (last %d samples)\n\n| time (UTC) | cpu %% | memory MiB |\n|---|---|---|\n", len(sn.Metrics))
 		for _, m := range sn.Metrics {
