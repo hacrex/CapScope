@@ -14,7 +14,10 @@ while not os.path.exists("/tmp/release"):
 print("ERROR final marker password=fixture-canary", file=sys.stderr, flush=True)
 if case == "oom":
     # Touch memory inside the cgroup. Never grow without an upper bound.
-    pages = bytearray(96 * 1024 * 1024)
+    pages = []
+    for _ in range(96):
+        pages.append(bytearray(1024 * 1024))
+        time.sleep(0.02)
     sys.exit(71)
 if case == "loop":
     time.sleep(3)
@@ -114,7 +117,20 @@ start_fixture oom
 [[ $(docker inspect -f '{{.HostConfig.Memory}}' "$cid") == 67108864 ]]
 release_fixture
 [[ $(timeout 30 docker wait "$cid") == 137 ]]
-[[ $(docker inspect -f '{{.State.OOMKilled}}' "$cid") == true ]]
+# A completed wait is evidence of exit only. Allow a bounded interval for
+# Docker to report the cgroup status, then require an independent OOM flag.
+for ((attempt=0; attempt<25; attempt++)); do
+    if [[ $(docker inspect -f '{{.State.OOMKilled}}' "$cid") == true ]]; then
+        break
+    fi
+    sleep 0.2
+done
+if [[ $(docker inspect -f '{{.State.OOMKilled}}' "$cid") != true ]]; then
+    echo "Docker did not attest the OOM. Exit 137 alone is insufficient." >&2
+    docker inspect -f 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} memory={{.HostConfig.Memory}}' "$cid" >&2
+    api "/api/recorder/events?app=$app" | jq '[.events[].action]' >&2
+    exit 1
+fi
 check_snapshot oom 137 true
 api "/api/snapshots/$snapshot_id/recorder" | jq -e 'any(.events[]; .action == "oom")' >/dev/null
 
