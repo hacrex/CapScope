@@ -37,20 +37,22 @@ type Span struct {
 	HostID       string            `json:"host_id,omitempty"`
 }
 
-// InsertSpan stores a single span. Returns the new row id or an error.
-// Span attributes are stored as a JSON blob in the attributes column.
-func (s *Store) InsertSpan(ctx context.Context, sp Span) (int64, error) {
+const spanInsert = `INSERT INTO spans(trace_id, span_id, parent_span_id, service, name, kind,
+	start_ts, end_ts, status, attributes, host_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+func spanArgs(sp Span) ([]any, error) {
 	attrs, err := json.Marshal(sp.Attributes)
+	return []any{sp.TraceID, sp.SpanID, sp.ParentSpanID, sp.Service, sp.Name, sp.Kind,
+		sp.StartTs, sp.EndTs, sp.Status, string(attrs), sp.HostID}, err
+}
+
+// InsertSpan stores a single span. Returns the new row id or an error.
+func (s *Store) InsertSpan(ctx context.Context, sp Span) (int64, error) {
+	args, err := spanArgs(sp)
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.w.ExecContext(ctx, `
-		INSERT INTO spans(trace_id, span_id, parent_span_id, service, name, kind,
-		                  start_ts, end_ts, status, attributes, host_id)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sp.TraceID, sp.SpanID, sp.ParentSpanID, sp.Service, sp.Name, sp.Kind,
-		sp.StartTs, sp.EndTs, sp.Status, string(attrs), sp.HostID,
-	)
+	res, err := s.w.ExecContext(ctx, spanInsert, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -68,6 +70,9 @@ func (s *Store) QuerySpansByTrace(ctx context.Context, traceID string) ([]Span, 
 func (s *Store) QuerySpansByService(ctx context.Context, service string, limit int) ([]Span, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
+	}
+	if service == "" {
+		return s.querySpans(ctx, `ORDER BY start_ts DESC LIMIT ?`, limit)
 	}
 	return s.querySpans(ctx, `WHERE service = ? ORDER BY start_ts DESC LIMIT ?`, service, limit)
 }

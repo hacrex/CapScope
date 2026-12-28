@@ -3,6 +3,7 @@ package opentelemetry
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -30,7 +31,7 @@ func compressed(t *testing.T, data []byte) []byte {
 }
 
 func request(path, typ, encoding string, data []byte) *http.Request {
-	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, bytes.NewReader(data))
 	req.Header.Set("Content-Type", typ)
 	if encoding != "" {
 		req.Header.Set("Content-Encoding", encoding)

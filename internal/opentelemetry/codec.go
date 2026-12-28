@@ -61,7 +61,7 @@ func decode(req *http.Request, msg proto.Message) (string, error) {
 		if err != nil {
 			return typ, errInvalid
 		}
-		defer z.Close()
+		defer func() { _ = z.Close() }()
 		body, err = readBounded(z)
 		if err != nil {
 			return typ, err

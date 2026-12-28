@@ -320,6 +320,7 @@ var migrations = []string{
 	 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
 	 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor);
 	 CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action);`,
+	otlpMigration,
 }
 
 // Open creates or migrates the database at path.
@@ -345,7 +346,14 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	r.SetMaxOpenConns(4)
-	return &Store{w: w, r: r}, nil
+	s := &Store{w: w, r: r}
+	var hasContainer int
+	if err := w.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('logs') WHERE name='container'`).Scan(&hasContainer); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	s.normalized.Store(hasContainer == 0)
+	return s, nil
 }
 
 func (s *Store) Close() error {
@@ -399,16 +407,17 @@ func migrate(db *sql.DB) error {
 // ---- types ----
 
 type LogRow struct {
-	ID          int64  `json:"id"`
-	TS          int64  `json:"-"` // unix nanoseconds
-	TSMs        int64  `json:"ts"`
-	ContainerID string `json:"container_id"`
-	Container   string `json:"container"`
-	App         string `json:"app"`
-	HostID      string `json:"host_id,omitempty"` // agent host that collected the row (Phase 4.4)
-	Stream      string `json:"stream"`            // "o" | "e"
-	Level       string `json:"level"`
-	Line        string `json:"line"`
+	ID          int64       `json:"id"`
+	TS          int64       `json:"-"` // unix nanoseconds
+	TSMs        int64       `json:"ts"`
+	ContainerID string      `json:"container_id"`
+	Container   string      `json:"container"`
+	App         string      `json:"app"`
+	HostID      string      `json:"host_id,omitempty"` // agent host that collected the row (Phase 4.4)
+	Stream      string      `json:"stream"`            // "o" | "e"
+	Level       string      `json:"level"`
+	Line        string      `json:"line"`
+	OTLP        *LogContext `json:"otlp,omitempty"`
 }
 
 type MetricPoint struct {
@@ -1193,17 +1202,21 @@ type AccessRow struct {
 
 // InsertLogs writes a batch in one transaction and fills in each row's ID.
 func (s *Store) InsertLogs(rows []LogRow) error {
+	return s.InsertLogsContext(context.Background(), rows)
+}
+
+func (s *Store) InsertLogsContext(ctx context.Context, rows []LogRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	tx, err := s.w.Begin()
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	if s.normalized.Load() {
 		stmt, err := tx.Prepare(`INSERT INTO logs(ts,container_id,host_id,stream,level,line) VALUES(?,?,?,?,?,?)`)
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 		defer stmt.Close()
@@ -1219,7 +1232,7 @@ func (s *Store) InsertLogs(rows []LogRow) error {
 	} else {
 		stmt, err := tx.Prepare(`INSERT INTO logs(ts,container_id,container,app,host_id,stream,level,line) VALUES(?,?,?,?,?,?,?,?)`)
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 		defer stmt.Close()
@@ -1231,6 +1244,22 @@ func (s *Store) InsertLogs(rows []LogRow) error {
 				return err
 			}
 			r.ID, _ = res.LastInsertId()
+		}
+	}
+	for i := range rows {
+		r := &rows[i]
+		if r.OTLP == nil {
+			continue
+		}
+		meta, err := json.Marshal(r.OTLP)
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO otlp_log_context(log_id, app, container, context) VALUES(?,?,?,?)`,
+			r.ID, r.App, r.Container, string(meta)); err != nil {
+			_ = tx.Rollback()
+			return err
 		}
 	}
 	return tx.Commit()
@@ -1396,7 +1425,7 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogRow, error) {
 	if q.AfterID > 0 || q.Asc {
 		order = "ASC"
 	}
-	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line FROM logs_view" + where + " ORDER BY id " + order
+	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line, otlp FROM logs_view" + where + " ORDER BY id " + order
 	if q.Regex == nil {
 		query += " LIMIT ?"
 		args = append(args, q.Limit)
@@ -1410,7 +1439,7 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogRow, error) {
 	scanned := 0
 	for rows.Next() {
 		var r LogRow
-		if err := rows.Scan(&r.ID, &r.TS, &r.ContainerID, &r.Container, &r.App, &r.HostID, &r.Stream, &r.Level, &r.Line); err != nil {
+		if err := scanLog(rows, &r); err != nil {
 			return nil, err
 		}
 		r.TSMs = r.TS / 1_000_000
@@ -1455,7 +1484,7 @@ func (s *Store) queryLogsFTS(ctx context.Context, q LogQuery) ([]LogRow, error) 
 	if q.AfterID > 0 {
 		order = "ASC"
 	}
-	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line FROM logs_view" + where + " ORDER BY id " + order + " LIMIT ?"
+	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line, otlp FROM logs_view" + where + " ORDER BY id " + order + " LIMIT ?"
 	args = append(args, q.Limit)
 	rows, err := s.r.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1465,7 +1494,7 @@ func (s *Store) queryLogsFTS(ctx context.Context, q LogQuery) ([]LogRow, error) 
 	out := make([]LogRow, 0, 64)
 	for rows.Next() {
 		var r LogRow
-		if err := rows.Scan(&r.ID, &r.TS, &r.ContainerID, &r.Container, &r.App, &r.HostID, &r.Stream, &r.Level, &r.Line); err != nil {
+		if err := scanLog(rows, &r); err != nil {
 			return nil, err
 		}
 		r.TSMs = r.TS / 1_000_000
@@ -2400,6 +2429,8 @@ func (s *Store) Prune(ctx context.Context, logs, metrics, snaps time.Duration) (
 	}{
 		{"logs", "ts", now.Add(-logs).UnixNano(), logs},
 		{"metrics", "ts", now.Add(-metrics).UnixMilli(), metrics},
+		{"otlp_metrics", "ts", now.Add(-metrics).UnixNano(), metrics},
+		{"spans", "start_ts", now.Add(-logs).UnixNano(), logs},
 		{"snapshots", "ts", now.Add(-snaps).UnixMilli(), snaps},
 		{"access", "ts", now.Add(-logs).UnixMilli(), logs}, // parsed requests share the log retention
 	} {
@@ -2448,7 +2479,7 @@ func (s *Store) EnforceSize(ctx context.Context, maxBytes int64) (int64, error) 
 			return deleted, err
 		}
 		trimmed := false
-		for _, table := range []string{"logs", "metrics", "access", "snapshots", "alerts", "deploys"} {
+		for _, table := range []string{"logs", "metrics", "otlp_metrics", "spans", "access", "snapshots", "alerts", "deploys"} {
 			var n int64
 			if err := s.r.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
 				return deleted, err
@@ -2498,12 +2529,15 @@ func (s *Store) PrunePerApp(ctx context.Context, ret map[string]time.Duration) (
 			cutoff    int64
 		}{
 			{"logs", "ts", cutoff},
+			{"otlp_metrics", "ts", cutoff},
+			{"spans", "start_ts", cutoff},
 			{"access", "ts", now.Add(-keep).UnixMilli()},
 		} {
 			var query string
 			if tbl.name == "logs" {
-				// After normalization, logs no longer has an app column; match via containers.
-				query = fmt.Sprintf(`DELETE FROM %s WHERE container_id IN (SELECT id FROM containers WHERE app=?) AND %s<?`, tbl.name, tbl.col)
+				query = `DELETE FROM logs WHERE id IN (SELECT id FROM logs_view WHERE app=? AND ts<?)`
+			} else if tbl.name == "spans" {
+				query = `DELETE FROM spans WHERE service=? AND start_ts<?`
 			} else {
 				query = fmt.Sprintf(`DELETE FROM %s WHERE app=? AND %s<?`, tbl.name, tbl.col)
 			}
@@ -2634,7 +2668,7 @@ func (s *Store) NormalizeSchema(ctx context.Context) error {
 		return fmt.Errorf("normalize: copy logs: %w", err)
 	}
 	// 3. Swap tables.
-	if _, err := tx.ExecContext(ctx, `DROP TABLE logs`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DROP VIEW IF EXISTS logs_view; DROP TABLE logs`); err != nil {
 		return fmt.Errorf("normalize: drop logs: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE logs_n RENAME TO logs`); err != nil {
@@ -2661,12 +2695,8 @@ func (s *Store) NormalizeSchema(ctx context.Context) error {
 		INSERT INTO logs_fts(logs_fts) VALUES('rebuild');`); err != nil {
 		return fmt.Errorf("normalize: rebuild FTS5: %w", err)
 	}
-	// 6. Compatibility view: old column set via JOIN with containers.
-	if _, err := tx.ExecContext(ctx, `
-		CREATE VIEW logs_view AS
-		  SELECT l.id, l.ts, l.container_id, c.name AS container, c.app AS app,
-		         l.host_id, l.stream, l.level, l.line
-		  FROM logs l JOIN containers c ON l.container_id = c.id`); err != nil {
+	// 6. Rebuild the view and context cleanup trigger on the new table.
+	if _, err := tx.ExecContext(ctx, otlpLogView); err != nil {
 		return fmt.Errorf("normalize: create logs_view: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
