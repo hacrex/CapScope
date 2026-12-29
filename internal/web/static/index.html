@@ -161,11 +161,12 @@
 </div>
 
 <!-- Showcase: CapScope capabilities -->
-<section class="showcase">
+<dialog class="showcase" id="featuresDialog" aria-labelledby="featuresTitle">
   <div class="container">
+    <form method="dialog"><button class="b" autofocus>Close</button></form>
     <div class="showcase-header">
-      <h2>Built for container forensics &amp; live observability</h2>
-      <p>One binary, one volume, no external database. Persistent history, crash evidence, and alerting — read-only by design.</p>
+      <h2 id="featuresTitle">CapScope features</h2>
+      <p>Persistent history, crash evidence and alerts in one binary.</p>
     </div>
     <div class="showcase-grid">
       <div class="showcase-card">
@@ -180,8 +181,8 @@
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">🔒</div>
-        <h3>Immutable evidence</h3>
-        <p>Tamper-evident hash chain over every log row. Verify integrity with /api/evidence/verify — ideal for regulated environments.</p>
+        <h3>Container Black Box Recorder</h3>
+        <p>Keep local Docker events in SQLite. Review signals, health changes, exits and removals for the affected container.</p>
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">🤖</div>
@@ -190,8 +191,8 @@
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">🔗</div>
-        <h3>Code-to-log correlation</h3>
-        <p>Git commit SHA captured from Docker image labels. Trace a crash back to the exact commit that introduced it.</p>
+        <h3>Incident Time Machine</h3>
+        <p>Step through logs, samples and lifecycle events around a crash. Compare their timing with the latest deployment.</p>
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">📧</div>
@@ -199,9 +200,9 @@
         <p>Email notifications with immediate or digest mode. Combine with webhook, Slack, Discord, Telegram, ntfy, PagerDuty, and Opsgenie channels.</p>
       </div>
       <div class="showcase-card">
-        <div class="showcase-icon">☸️</div>
-        <h3>Helm chart for Kubernetes</h3>
-        <p>Official Helm chart with RBAC, PVC for SQLite, mTLS agent hub, and multi-host aggregation — deploy CapScope anywhere.</p>
+        <div class="showcase-icon">📡</div>
+        <h3>OTLP over HTTP</h3>
+        <p>Send logs, traces and metrics to an optional listener with a dedicated ingestion token. JSON and protobuf requests can use gzip.</p>
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">📊</div>
@@ -220,28 +221,29 @@
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">💡</div>
-        <h3>Self-healing advice</h3>
-        <p>Crash-specific remediation suggestions — OOM, segfault, restart loop, or bad entrypoint — with copyable fix commands.</p>
+        <h3>Evidence-based assessments</h3>
+        <p>See the facts behind a crash assessment and what to check next. Exit 137 alone leaves the cause unknown.</p>
       </div>
       <div class="showcase-card">
         <div class="showcase-icon">📦</div>
-        <h3>Sneakernet bundle</h3>
-        <p>Export a self-contained HTML incident bundle — no server needed to review crash evidence on an air-gapped machine.</p>
+        <h3>Incident exports</h3>
+        <p>Download the JSON recording, copy a Markdown summary or review the incident offline in a standalone HTML report.</p>
       </div>
     </div>
   </div>
-</section>
+</dialog>
 
 <!-- Toast notifications -->
 <div id="toasts" aria-live="polite"></div>
 <div id="chartTip" role="status" aria-hidden="true"></div>
+<script src="recorder.js"></script>
 <script src="app.js"></script>
 <div id="loginOverlay" class="login-overlay" style="display:none">
   <!-- Marketing hero — left side -->
   <div class="login-hero">
-    <div class="hero-badge">Container log viewer • Read-only by design</div>
+    <div class="hero-badge">Self-hosted container observability</div>
     <h1>CapScope</h1>
-    <p>Persistent container logs, crash snapshots, access logs, and metrics — one binary, one volume, no external database. Built for teams that need observability without write access to Docker.</p>
+    <p>Investigate a container after it disappears. Replay its last log lines, resource samples and recorded lifecycle events.</p>
   </div>
   <!-- Login form — right side -->
   <div class="login-form-panel">
@@ -272,6 +274,7 @@
       <span class="footer-name">CapScope</span>
       <span class="footer-tagline">Persistent container logs, crash snapshots and metrics — one binary, one volume, no external database.</span>
     </div>
+    <button class="b" id="featuresButton" aria-haspopup="dialog">Features</button>
   </footer>
 </body>
 </html>

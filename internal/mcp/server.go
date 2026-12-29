@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"capscope/internal/auth"
+	"capscope/internal/diagnosis"
 	"capscope/internal/store"
 )
 
@@ -605,7 +606,9 @@ func (s *Server) handleExplainCrash(ctx context.Context, id *json.RawMessage, ar
 		return errorResponse(id, ErrInternal, "snapshot not found: "+err.Error(), nil)
 	}
 
-	// Build a prompt from the snapshot data
+	if d, err := s.st.DeployBefore(ctx, sn.App, sn.TS); err == nil && d.ID != 0 {
+		sn.Deploy = &d
+	}
 	prompt := buildCrashPrompt(sn)
 
 	// Try Ollama first, fall back to rule-based explanation
@@ -623,6 +626,7 @@ func (s *Server) handleExplainCrash(ctx context.Context, id *json.RawMessage, ar
 		"exit_code":   sn.ExitCode,
 		"summary":     sn.Summary,
 		"explanation": explanation,
+		"assessment":  diagnosis.Analyze(sn),
 		"source":      source,
 	})
 }
@@ -706,55 +710,16 @@ func ollamaExplain(ctx context.Context, prompt string) (string, string) {
 	return result.Response, "ollama"
 }
 
-// summarizeCrash produces a rule-based explanation from a snapshot.
+// summarizeCrash shares the same fallback as the dashboard and incident exports.
 func summarizeCrash(sn store.Snapshot) string {
+	report := diagnosis.Analyze(sn)
 	var b strings.Builder
-
-	switch {
-	case sn.OOMKilled:
-		b.WriteString("The container was killed by the kernel OOM killer. ")
-		if sn.MemLimit > 0 {
-			b.WriteString(fmt.Sprintf("Memory limit was %d bytes. ", sn.MemLimit))
-		}
-		b.WriteString("Raise the memory limit or investigate for a memory leak.")
-	case sn.ExitCode == 137:
-		b.WriteString("The container was killed with SIGKILL (exit 137) without an OOM flag. ")
-		b.WriteString("This is typically caused by docker kill, a Swarm stop timeout, or host memory pressure.")
-	case sn.ExitCode == 139:
-		b.WriteString("The container crashed with SIGSEGV (exit 139). ")
-		b.WriteString("This indicates a segmentation fault, likely a bug in the application or a bad native library.")
-	case sn.ExitCode == 143:
-		b.WriteString("The container was stopped with SIGTERM (exit 143). ")
-		b.WriteString("This is typically a graceful termination triggered by docker stop or a deployment.")
-	case sn.ExitCode == 126:
-		b.WriteString("The container entrypoint or command is not executable (exit 126). ")
-		b.WriteString("Check the image's ENTRYPOINT and CMD, and ensure the binary has execute permissions.")
-	case sn.ExitCode == 127:
-		b.WriteString("The container entrypoint or command was not found (exit 127). ")
-		b.WriteString("Check the image's ENTRYPOINT and CMD for typos or missing files.")
-	case sn.ExitCode == 1:
-		b.WriteString("The container exited with code 1 (generic error). ")
-		b.WriteString("Check the last log lines for application-specific error messages.")
-	case sn.ExitCode == 0:
-		b.WriteString("The container exited cleanly with code 0.")
-	default:
-		b.WriteString(fmt.Sprintf("The container exited with code %d. ", sn.ExitCode))
+	b.WriteString(report.Conclusion)
+	for _, fact := range report.Evidence {
+		b.WriteString(" " + fact.Detail)
 	}
-
-	if sn.RestartsWindow >= 2 {
-		b.WriteString(fmt.Sprintf(" This container has died %d times in the restart window, indicating a restart loop. ", sn.RestartsWindow))
+	for _, check := range report.Checks {
+		b.WriteString(" " + check.Detail)
 	}
-
-	if sn.Summary != "" {
-		b.WriteString(" " + sn.Summary)
-	}
-
-	if len(sn.Logs) > 0 {
-		last := sn.Logs[len(sn.Logs)-1]
-		if last.Level == "error" || last.Level == "fatal" || last.Level == "err" {
-			b.WriteString(fmt.Sprintf(" Last error line: %s", last.Line))
-		}
-	}
-
 	return b.String()
 }

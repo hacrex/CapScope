@@ -1,79 +1,47 @@
-# CapScope Helm Chart
+# CapScope Helm chart
 
-CapScope: A self-hosted container log and stats viewer with persistent
-history, crash snapshots, access logs, and alerting.
+Chart 0.2.0 deploys one CapScope instance per namespace. The default uses the Kubernetes API, a namespaced Role and a persistent SQLite volume. It has no Docker socket, cluster role or ingress. See [collector settings and limits](../../../docs/KUBERNETES.md).
 
-## Prerequisites
+## Install
 
-- Kubernetes 1.20+
-- Docker socket mounted on each node where CapScope runs
-- Helm 3+
-
-## Installing the Chart
+Use a Kubernetes cluster with a default StorageClass and an existing workload namespace. For a pre-release build, set the repository and tag to an image built from this checkout and available to the cluster. The registry's current `latest` tag may predate the native collector.
 
 ```bash
-helm repo add capscope https://hacrex.github.io/CapScope/
-helm install capscope capscope/capscope
+ns=shop
+read -rsp 'New CapScope admin password: ' password
+echo
+printf '%s' "$password" | kubectl -n "$ns" create secret generic capscope-auth --from-file=password=/dev/stdin
+unset password
+helm upgrade --install capscope ./deploy/charts/capscope \
+  --namespace "$ns" \
+  --set-string image.repository="$CAPSCOPE_IMAGE_REPOSITORY" \
+  --set-string image.tag="$CAPSCOPE_IMAGE_TAG" \
+  --wait
+kubectl -n "$ns" port-forward service/capscope 8080:8080
 ```
 
-Or install from a local chart directory:
+Sign in at [localhost](http://127.0.0.1:8080) as `admin`. The Secret seeds the first user in a fresh database. Existing accounts retain their stored passwords. Keep credentials out of Helm values and command arguments.
 
-```bash
-helm install capscope ./deploy/charts/capscope
-```
+## Values
 
-## Configuration
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `image.tag` | Empty | Use the chart appVersion. The source chart uses `latest` and preview packages select the matching preview tag |
+| `runtime` | `kubernetes` | Use the local release namespace. Explicit `docker` mode mounts the host engine socket |
+| `existingSecret` | `<fullname>-auth` | Required key `password` for local auth |
+| `kubernetes.labelSelector` | `app.kubernetes.io/name!=capscope` | Skip the observer itself. Set an application selector to narrow collection |
+| `kubernetes.pollInterval` | `10s` | Delay between completed pod list cycles |
+| `kubernetes.backoffEvents` | `false` | Grant `list` on namespace Events and check for restart warnings on failed containers |
+| `kubernetes.metrics` | `false` | Add permission for pod resource readings and enable CPU and memory collection |
+| `rbac.enabled` | `true` | Set false only if you provide the same namespaced Role and binding |
+| `rbac.serviceAccount.name` | Release full name | Dedicated service account created by the chart |
+| `persistence.enabled` | `true` | Use a 5 GiB ReadWriteOnce PVC. If false, data resides in a temporary emptyDir |
+| `service.type` | `ClusterIP` | Exposes the authenticated dashboard on port 8080 within the cluster |
 
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `image.repository` | Image repository | `capscope/capscope` |
-| `image.tag` | Image tag | `latest` |
-| `image.pullPolicy` | Image pull policy | `IfNotPresent` |
-| `service.type` | Service type | `ClusterIP` |
-| `service.port` | Service port | `8080` |
-| `rbac.enabled` | Enable RBAC | `true` |
-| `persistence.enabled` | Enable PVC for SQLite data | `true` |
-| `persistence.size` | PVC storage size | `5Gi` |
-| `persistence.accessMode` | PVC access mode | `ReadWriteOnce` |
-| `resources.limits.cpu` | CPU limit | `500m` |
-| `resources.limits.memory` | Memory limit | `512Mi` |
-| `resources.requests.cpu` | CPU request | `100m` |
-| `resources.requests.memory` | Memory request | `128Mi` |
+By default the Role grants `get` and `list` on pods and `get` on pod logs. A label selector does not restrict service-account privileges within that namespace. The container runs as a non-root user with a read-only root filesystem. A Recreate deployment keeps a single SQLite writer during upgrades.
 
-### Authentication
+## Upgrade from chart 0.1
 
-Set `AUTH_PASS` to require authentication. You can create a secret manually:
+Back up the PVC consistently before upgrading. Review `helm template` output for changes in runtime, account name and permissions. Use a separate volume for a new data source. If intentionally retaining a Docker-based install, set `runtime=docker`. That mode requires an accessible Docker socket on the node and disables Kubernetes permissions and token mounting. A read-only volume mount still grants the engine API capabilities of the socket owner.
 
-```bash
-kubectl create secret generic capscope-auth \
-  --from-literal=password=your-password \
-  --from-literal=smtp_pass=your-smtp-password
-```
-
-Then set `AUTH_PASS` in `values.yaml` to reference it, or pass it via `--set-string env.AUTH_PASS=your-password`.
-
-### Docker Socket
-
-CapScope mounts `/var/run/docker.sock` from the host. Ensure Docker is running on the nodes where CapScope pods are scheduled.
-
-### Alerting Channels
-
-Configure notification channels via environment variables in `values.yaml`:
-
-- `ALERT_WEBHOOK_URL`: Generic webhook
-- `ALERT_TELEGRAM_TOKEN` / `ALERT_TELEGRAM_CHAT_ID`: Telegram
-- `ALERT_SLACK_URL`: Slack
-- `ALERT_DISCORD_URL`: Discord
-- `ALERT_NTFY_URL` / `ALERT_NTFY_TOKEN`: ntfy
-- `ALERT_PAGERDUTY_KEY`: PagerDuty Events API v2
-- `ALERT_OPSGENIE_KEY`: Opsgenie
-
-### SMTP Email Notifications
-
-Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_TO` to enable email alerts. Set `SMTP_DIGEST_INTERVAL` (e.g. `"1h"`, `"6h"`, `"24h"`) to send digest emails instead of immediate alerts.
-
-## Uninstalling the Chart
-
-```bash
-helm uninstall capscope
-```
+The [disposable integration suite](../../../tests/integration/README.md) builds and installs a local image without publishing it.

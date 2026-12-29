@@ -45,5 +45,5 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 Service account name
 */}}
 {{- define "capscope.serviceAccountName" -}}
-{{- default .Values.rbac.serviceAccount.name .Release.Name }}-capscope
+{{- default (include "capscope.fullname" .) .Values.rbac.serviceAccount.name }}
 {{- end }}

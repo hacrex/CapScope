@@ -5,12 +5,15 @@
 [![GitHub stars](https://img.shields.io/github/stars/hacrex/CapScope?style=social)](https://github.com/hacrex/CapScope)
 [![GitHub last commit](https://img.shields.io/github/last-commit/hacrex/CapScope)](https://github.com/hacrex/CapScope/commits/main)
 
-> **Persistent container logs, crash snapshots, and metrics in one self-hosted binary.**  
-> Built for self-hosters, homelab brewers, and DevOps engineers who run Docker on one server and need to know *what happened before it died.*
+**Find out what happened before a container disappeared.**
 
-CapScope watches your Docker daemon, stores logs and CPU/memory samples in SQLite, and keeps a crash snapshot every time a container exits non-zero or is OOM killed. When a container is redeployed and disappears, its logs and memory trend are still searchable — unlike live-only log viewers where the evidence dies with the container.
+Two containers exited with code 137. Docker recorded an out-of-memory kill for one and a signal for the other. CapScope keeps the events, last log lines and resource samples in SQLite so you can see what happened after both containers are gone.
 
-No external database. No Prometheus stack. One container, one volume, one password.
+Open **Crashes** and choose an incident. The **Incident Time Machine** puts lifecycle events, logs, CPU, memory and the latest deploy marker in time order. The crash assessment shows which facts support its conclusion and what to check next. Exit 137 alone leaves the cause unknown.
+
+[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md) · [Review the v1.0 preview and upgrade guide](docs/RELEASE.md)
+
+One Go binary with an embedded dashboard. No external database is required.
 
 ---
 
@@ -21,8 +24,11 @@ No external database. No Prometheus stack. One container, one volume, one passwo
 | **Live logs** | Per-app sidebar, virtual-scrolled live tail over SSE, pause/follow, load older, split view for up to 4 replicas side by side, click any JSON line to pretty-print it, and a live CPU/memory header chip for the selected container |
 | **Search history** | FTS5 full-text search over persisted logs, regex mode, or raw SQL (`SELECT` over `logs`, `metrics`, `containers`, `snapshots`, `access` via `/api/sql`); filter by level, stream, and replica |
 | **History after redeploy** | Logs and CPU/memory samples persist in SQLite with age and size retention; search an app's logs long after its container is gone |
-| **Crash snapshots** | Exit code, OOM flag, restart count, uptime, last N log lines, last N metric samples, rule-based plain-language summary, Markdown export for incident handoff |
+| **[Container Black Box Recorder](docs/RECORDER.md)** | Record Docker and Podman lifecycle events or derive execution history from Kubernetes pod status. Export a bounded incident window as JSON |
+| **Crash snapshots** | Exit code, OOM evidence, restart count, uptime, log tail, captured metrics and suggested checks. Export Markdown or standalone HTML |
+| **Incident Time Machine** | Step through the evidence around a crash, filter by source and return to the moment of failure |
 | **Restart-loop detection** | Counts deaths per container in a sliding window; flags loops with a `↻` badge in the UI |
+| **[OTLP/HTTP](docs/OTLP.md)** | Optional JSON and protobuf ingestion for logs, spans and named metric points, including gzip and a dedicated write token |
 | **Access-log dashboard** | GoAccess-style panels from your reverse proxy's access logs: status codes, top paths, client IPs (anonymized by default), referrers, hits/errors timeline, CSV export |
 | **Deploy markers** | Record deploys from CI or the UI; markers appear on CPU/memory charts, inline in the log timeline, and on crash details ("Last deploy: v1.4") |
 | **Alerts** | Dead-man (silence), restart loop, metric threshold (with duration), log-pattern rules, and live container-event rules (die/OOM/health/update-available); webhook, Telegram, Slack, Discord, and ntfy channels; `${ENV}` placeholders in channel endpoints |
@@ -52,41 +58,46 @@ That is the whole idea behind the name, and the marketing site lives at **[capsc
 
 ## Quick start
 
-### Docker (any host)
+### Kubernetes
+
+Set `CONTAINER_RUNTIME=kubernetes` and select one `K8S_NAMESPACE`. CapScope reads current and previous container logs, init failures, restart counts and termination evidence using a service account. CPU and memory readings are optional. See the [Kubernetes guide](docs/KUBERNETES.md) for permissions, setup and polling limits.
+
+### Rootless Podman on Linux
+
+Start the user socket and point the native binary at its absolute path. [Podman setup and limitations](docs/PODMAN.md) covers the integration test and socket permissions.
+
+### Local Docker
+
+These quick starts bind the dashboard to loopback. They give CapScope access to the Docker daemon, including write operations even with a `:ro` socket mount. For a server, use the [restricted socket proxy and non-root production profile](deploy/PRODUCTION.md).
+
+Choose a unique password and save it in a password manager. For a new volume, run the following in Bash.
 
 ```bash
+read -rsp 'CapScope admin password: ' AUTH_PASS
+echo
+export AUTH_PASS
 docker run -d --name capscope \
-  -p 8080:8080 \
-  -e AUTH_USER=admin \
-  -e AUTH_PASS=change-me \
+  -p 127.0.0.1:8080:8080 \
+  -e AUTH_USER=admin -e AUTH_PASS \
   -v capscope-data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   --restart unless-stopped \
   ghcr.io/hacrex/capscope:latest
+unset AUTH_PASS
 ```
 
-Open `http://localhost:8080` and log in.
+Open [localhost](http://127.0.0.1:8080) and sign in as `admin`. The environment seeds the first admin only. Existing users keep the password stored in their database. Rotate old example credentials in the account before exposing the service.
 
-### With Docker Compose
+### Local Docker Compose
 
-```yaml
-services:
-  capscope:
-    image: ghcr.io/hacrex/capscope:latest
-    ports:
-      - "8080:8080"
-    environment:
-      AUTH_USER: admin
-      AUTH_PASS: change-me
-      MAX_DB_MB: 2048
-      EXCLUDE: "^captain-"
-    volumes:
-      - capscope-data:/data
-      - /var/run/docker.sock:/var/run/docker.sock
-    restart: unless-stopped
+From a checkout of the repository, run the following in Bash. Both quick-start Compose files require `CAPSCOPE_AUTH_PASS` and pass it to CapScope as `AUTH_PASS`.
 
-volumes:
-  capscope-data:
+```bash
+read -rsp 'CapScope admin password: ' CAPSCOPE_AUTH_PASS
+echo
+export CAPSCOPE_AUTH_PASS
+docker compose config --quiet
+docker compose up -d --build
 ```
 
 ### Build from source
@@ -94,10 +105,12 @@ volumes:
 ```bash
 git clone https://github.com/hacrex/CapScope.git
 cd CapScope
-make run        # http://127.0.0.1:8080 (local testing, no auth)
-make demo       # UI with fake data
-make test       # full test suite
+make demo
 ```
+
+Open [the shop incident](http://127.0.0.1:8080/?tab=crashes#crash=1). The demo uses a temporary database and a disconnected Docker socket. It binds to loopback without a password. Press Ctrl+C to stop it.
+
+For local development, `make test` runs the embedded UI checks, Go vet and race tests. `make run` connects to your local Docker daemon with dashboard authentication disabled on loopback. Use the [Docker integration suite](tests/integration/README.md) on a disposable host to exercise real crashes.
 
 ---
 
@@ -107,9 +120,16 @@ make test       # full test suite
 |----------|---------|---------|
 | `LISTEN` | `:8080` | HTTP listen address |
 | `DB_PATH` | `/data/capscope.db` | SQLite file — must be on a persistent volume |
+| `CONTAINER_RUNTIME` | `docker` | Select `docker`, `podman` or `kubernetes` |
+| `K8S_NAMESPACE` | unset | Required namespace in Kubernetes mode |
+| `K8S_LABEL_SELECTOR` | unset | Optional pod selector within the namespace |
+| `K8S_POLL_INTERVAL` | `10s` | Delay between completed Kubernetes polls, 2 seconds to 5 minutes |
+| `K8S_BACKOFF_EVENTS` | `false` | Match restart warnings for failed containers. Requires list access to Events in the selected namespace |
+| `K8S_METRICS` | `false` | Enable optional pod CPU and memory sampling via the Metrics API |
+| `PODMAN_SOCKET` | unset | Absolute path to the local Podman API socket |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix://` socket or `tcp://host:port` (socket proxy) |
-| `AUTH_USER` / `AUTH_PASS` | `admin` / none | Basic auth. Server refuses to start without `AUTH_PASS` |
-| `ALLOW_NO_AUTH` | `false` | Set `true` to run without auth (local testing only) |
+| `AUTH_USER` / `AUTH_PASS` | `admin` / none | Local session login. The first admin requires a unique password |
+| `ALLOW_NO_AUTH` | `false` | Local testing only. Requires an explicit loopback `LISTEN` such as `127.0.0.1:8080` when the password is empty |
 | `AUTH_PROVIDER` | `local` | `local` = shared password above; `proxy` = trust `PROXY_USER_HEADER` set by your reverse proxy (Authelia/Authentik/Cloudflare Access). Never expose CapScope's port directly in this mode |
 | `PROXY_USER_HEADER` | `Remote-User` | Which header carries the identity in `proxy` mode (`X-WebAuth-User` works too) |
 | `LOG_RETENTION` | `7d` | Delete logs older than this (`d`, `h`, `m`) |
@@ -123,6 +143,7 @@ make test       # full test suite
 | `ACCESS_LOG` | `auto` | Access-log parsing: `auto`, `all`, `off` |
 | `ANON_IPS` | `true` | Anonymize client IPs in stored access logs |
 | `GEOIP_DB` | none | Path to a GeoLite2-Country MMDB file; labels parsed access-log rows with a two-letter country code (empty disables GeoIP) |
+| `RECORDER_ENABLED` | `true` | Record lifecycle evidence from the selected runtime. Disabling recording preserves stored history until retention expires |
 | `SNAPSHOT_KINDS` | `crash,oom,unhealthy` | Which stops create snapshots (`unhealthy` = health-check-failure snapshots, PRD X8) |
 | `SNAPSHOT_LOG_LINES` | `200` | Log lines per crash snapshot |
 | `SNAPSHOT_LOG_RING_MB` | `2` | Per-container in-memory log ring byte budget (MiB) — tune down on memory-constrained hosts |
@@ -152,7 +173,8 @@ make test       # full test suite
 | `OIDC_ISSUER` | none | OIDC issuer URL (required for `oidc` provider) |
 | `OIDC_CLIENT_ID` | none | OAuth 2.0 client ID (required for `oidc` provider) |
 | `OIDC_CLIENT_SECRET` | none | OAuth 2.0 client secret (required for `oidc` provider) |
-| `OTEL_LISTEN` | none | OTLP HTTP receiver listen address (host:port); empty disables OTLP ingestion (Phase 1) |
+| `OTEL_LISTEN` | none | Optional [OTLP HTTP listener](docs/OTLP.md), for example `127.0.0.1:4318` |
+| `OTEL_INGEST_TOKEN` | none | Dedicated write token required when `OTEL_LISTEN` is set. Generate with `openssl rand -hex 32`. |
 | `OTEL_PATH` | `/v1` | URL path prefix for OTLP endpoints (`/v1/logs`, `/v1/metrics`, `/v1/traces`) |
 | `PIPELINES_FILE` | none | Path to a `pipelines.yaml` file of ingest-time log→metric rollup rules, hot-reloaded (Phase 2) |
 | `ARCHIVE_BUCKET` | none | S3/MinIO/local-disk destination for Parquet archive files (Phase 4) |
@@ -343,7 +365,7 @@ stability problem.
 
 ## Contributing
 
-CapScope is a small Go project with no frontend build step — the UI is a single embedded HTML file.
+CapScope embeds HTML, CSS and JavaScript in the Go binary. The dashboard needs no frontend build step.
 
 ```bash
 # run tests
@@ -373,7 +395,7 @@ Issues and pull requests are welcome. See `docs/` for the PRD, architecture note
 - **v0.14** — Multi-user auth: OIDC SSO (`AUTH_PROVIDER=oidc`) and multi-user/per-app RBAC are **planned, not yet landed**; `AUTH_PROVIDER=proxy` forward-proxy header auth (v0.9) and per-app viewer scopes are implemented. OIDC SSO, users table, user management API, and audit trail on `access` rows are pending (PRD Z4/Z5, GAP-ANALYSIS §2).
 - **v0.15** — MCP server over SQLite: `cmd/capscope mcp` runs an MCP server over stdio with tools `query_logs`, `list_snapshots`, `get_snapshot`, `run_sql`. Session-token authenticated (done).
 - **v0.16** — Agent hub ingestion, Admin application assignments, scoped live SSE/history/export APIs, webhook alert hardening, and `cmd/sse-bench` (done). Per-app viewer RBAC is partially implemented; full multi-user + audit is pending.
-- **Next** — OTLP receiver, logs→metrics pipelines, distributed tracing, Parquet archive tier, incident management, PromQL, fine-grained RBAC, audit log, SAML/LDAP, host-level metrics, GeoIP country labels, health-check-failure snapshots, OIDC. Host-level metrics and GeoIP are **not yet landed**. See `IMPLEMENTATION_PLAN.md` (Phases 0–7) and `GAP-ANALYSIS.md` for the outstanding list.
+- **Next** — logs→metrics pipelines, extended trace visualization, Parquet archive tier, incident management, PromQL, fine-grained RBAC, audit log, SAML/LDAP, host-level metrics, GeoIP country labels, health-check-failure snapshots, OIDC. Host-level metrics and GeoIP are **not yet landed**. See `IMPLEMENTATION_PLAN.md` (Phases 0–7) and `GAP-ANALYSIS.md` for the outstanding list.
 
 ---
 

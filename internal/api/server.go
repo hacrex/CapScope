@@ -31,6 +31,7 @@ import (
 	"capscope/internal/auth"
 	"capscope/internal/collector"
 	"capscope/internal/config"
+	"capscope/internal/diagnosis"
 	"capscope/internal/docker"
 	"capscope/internal/hub"
 	"capscope/internal/incidents"
@@ -197,8 +198,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/admin/normalize-schema", s.requireAdmin(http.HandlerFunc(s.normalizeSchema)))
 	mux.HandleFunc("GET /api/metrics", s.metrics)
 	mux.HandleFunc("GET /api/metrics/promql", s.metricsPromQL)
+	mux.HandleFunc("GET /api/otlp/metrics", s.otlpMetrics)
 	mux.HandleFunc("GET /api/traces", s.traces)
 	mux.HandleFunc("GET /api/traces/{trace_id}", s.traceByID)
+	mux.HandleFunc("GET /api/recorder/events", s.recorderEvents)
+	mux.HandleFunc("GET /api/snapshots/{id}/recorder", s.snapshotRecording)
 	mux.HandleFunc("GET /api/snapshots", s.snapshots)
 	mux.HandleFunc("GET /api/snapshots/{id}", s.snapshot)
 	mux.HandleFunc("GET /api/snapshots/{id}/export", s.snapshotExport)
@@ -308,6 +312,19 @@ func requestToken(r *http.Request) string {
 	return ""
 }
 
+// The login form is part of the embedded SPA. Only its exact static assets
+// are public. Requests for incident data still go through normal auth.
+func loginAsset(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch r.URL.Path {
+	case "/", "/app.js", "/recorder.js", "/style.css":
+		return true
+	}
+	return false
+}
+
 // proxyAuth trusts the identity header set by a reverse proxy in front of
 // CapScope (AUTH_PROVIDER=proxy, PROXY_USER_HEADER=Remote-User by default).
 // Authelia, Authentik, Cloudflare Access and friends set it after their own
@@ -323,7 +340,7 @@ func (s *Server) proxyAuth(next http.Handler) http.Handler {
 		// so authentication stays with the reverse proxy entirely. /s/ share
 		// links are capability links: the token authorizes the redirect, and
 		// the view the SPA then loads is auth-protected as usual.
-		if r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/s/") ||
+		if r.URL.Path == "/healthz" || loginAsset(r) || strings.HasPrefix(r.URL.Path, "/s/") ||
 			strings.HasPrefix(r.URL.Path, "/favicon") {
 			next.ServeHTTP(w, r)
 			return
@@ -363,7 +380,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/s/") ||
+		if r.URL.Path == "/healthz" || loginAsset(r) || strings.HasPrefix(r.URL.Path, "/s/") ||
 			strings.HasPrefix(r.URL.Path, "/favicon") {
 			next.ServeHTTP(w, r)
 			return
@@ -412,14 +429,6 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// OTELHandler wraps the OTLP receiver's HTTP handler with the same auth
-// middleware as the REST API (session cookie / bearer token or proxy header).
-// OTLP runs on a separate listen address (OTEL_LISTEN) so it doesn't share
-// the main mux.
-func (s *Server) OTELHandler(next http.Handler) http.Handler {
-	return s.auth(next)
 }
 
 // noApps is a non-empty sentinel returned by viewerScope when the user's app
@@ -471,7 +480,7 @@ func (s *Server) requireScopedApp(w http.ResponseWriter, r *http.Request, app st
 // requests to /api/oidc/login to start the OIDC flow.
 func (s *Server) oidcAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/s/") ||
+		if r.URL.Path == "/healthz" || loginAsset(r) || strings.HasPrefix(r.URL.Path, "/s/") ||
 			strings.HasPrefix(r.URL.Path, "/favicon") {
 			next.ServeHTTP(w, r)
 			return
@@ -1556,7 +1565,9 @@ var font5x5 = map[rune]uint32{
 
 // streamName maps a stream code to a display name.
 func streamName(s string) string {
-
+	if s == "combined" {
+		return "combined"
+	}
 	if s == "e" {
 		return "stderr"
 	}
@@ -1675,6 +1686,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			"listen":      cfg.Listen,
 			"db_path":     cfg.DBPath,
 			"docker_host": cfg.DockerHost,
+			"runtime":     cfg.Runtime,
 		},
 		"auth": map[string]any{
 			"provider":       cfg.AuthProvider,
@@ -2006,17 +2018,19 @@ func (s *Server) metricsPromQL(w http.ResponseWriter, r *http.Request) {
 //	GET /api/traces?min_duration=… → traces slower than N ms
 func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	if apps, restricted := s.viewerScope(r); restricted && !appInScope(v.Get("app"), apps) {
-		http.Error(w, "forbidden: choose an assigned application", http.StatusForbidden)
-		return
-	}
 	traceID := v.Get("trace_id")
 	service := v.Get("service")
+	if service == "" {
+		service = v.Get("app")
+	}
+	if (traceID == "" || service != "") && !s.requireScopedApp(w, r, service) {
+		return
+	}
 	minDur := v.Get("min_duration")
 	showErr := v.Get("error") == "true"
 
 	if traceID != "" {
-		spans, err := s.st.QuerySpansByTrace(r.Context(), traceID)
+		spans, err := s.visibleTrace(r, traceID)
 		if err != nil {
 			fail(w, 500, err)
 			return
@@ -2038,21 +2052,10 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Trace list: query by service with optional filters.
-	var spans []store.Span
-	var err error
-	if service != "" {
-		spans, err = s.st.QuerySpansByService(r.Context(), service, 100)
-		if err != nil {
-			fail(w, 500, err)
-			return
-		}
-	} else {
-		// No service filter: return recent traces across all services.
-		spans, err = s.st.QuerySpansByService(r.Context(), "", 100)
-		if err != nil {
-			fail(w, 500, err)
-			return
-		}
+	spans, err := s.st.QuerySpansByService(r.Context(), service, 100)
+	if err != nil {
+		fail(w, 500, err)
+		return
 	}
 	// Group by trace_id for the list view.
 	type traceEntry struct {
@@ -2070,13 +2073,14 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 		entry, ok := byTrace[sp.TraceID]
 		if !ok {
 			entry = &traceEntry{
-				TraceID:  sp.TraceID,
-				Service:  sp.Service,
-				Name:     sp.Name,
-				StartTs:  sp.StartTs,
-				Duration: sp.SpanDurationMs(),
-				Status:   sp.Status,
-				Error:    sp.Status == "error",
+				TraceID:   sp.TraceID,
+				Service:   sp.Service,
+				Name:      sp.Name,
+				StartTs:   sp.StartTs,
+				Duration:  sp.SpanDurationMs(),
+				Status:    sp.Status,
+				SpanCount: 1,
+				Error:     sp.Status == "error",
 			}
 			byTrace[sp.TraceID] = entry
 		} else {
@@ -2116,7 +2120,7 @@ func (s *Server) traceByID(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("trace_id required"))
 		return
 	}
-	spans, err := s.st.QuerySpansByTrace(r.Context(), traceID)
+	spans, err := s.visibleTrace(r, traceID)
 	if err != nil {
 		fail(w, 500, err)
 		return
@@ -2240,7 +2244,10 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScopedApp(w, r, sn.App) {
 		return
 	}
-	writeJSON(w, sn)
+	writeJSON(w, struct {
+		store.Snapshot
+		Explanation diagnosis.Report `json:"explanation"`
+	}{sn, diagnosis.Analyze(sn)})
 }
 
 // snapshotEnriched loads a snapshot and attaches the newest deploy before the
@@ -2296,7 +2303,16 @@ func SnapshotMarkdown(sn store.Snapshot) string {
 		gap := sn.TS - sn.Deploy.TS
 		fmt.Fprintf(&b, "- Last deploy: %s at %s (%dm before crash)\n", sn.Deploy.Version, time.UnixMilli(sn.Deploy.TS).UTC().Format(time.RFC3339), gap/60000)
 	}
-	fmt.Fprintf(&b, "\n## Summary\n\n%s\n", sn.Summary)
+	report := diagnosis.Analyze(sn)
+	fmt.Fprintf(&b, "\n## Assessment (%s)\n\n%s\n\n", report.Confidence, report.Conclusion)
+	for _, fact := range report.Evidence {
+		fmt.Fprintf(&b, "- **%s** — %s\n", fact.Source, fact.Detail)
+	}
+	b.WriteString("\n## Next checks\n\n")
+	for _, check := range report.Checks {
+		fmt.Fprintf(&b, "- **%s** — %s\n", check.Action, check.Detail)
+	}
+	fmt.Fprintf(&b, "\n## Captured summary\n\n%s\n", sn.Summary)
 	if len(sn.Metrics) > 0 {
 		fmt.Fprintf(&b, "\n## Resource trend (last %d samples)\n\n| time (UTC) | cpu %% | memory MiB |\n|---|---|---|\n", len(sn.Metrics))
 		for _, m := range sn.Metrics {
@@ -2308,6 +2324,8 @@ func SnapshotMarkdown(sn store.Snapshot) string {
 		st := "out"
 		if l.Stream == "e" {
 			st = "err"
+		} else if l.Stream == "combined" {
+			st = "combined"
 		}
 		fmt.Fprintf(&b, "%s %s %s\n", time.UnixMilli(l.TSMs).UTC().Format("15:04:05.000"), st, l.Line)
 	}
@@ -2415,6 +2433,8 @@ func logLines(logs []store.LogRow) []string {
 		st := "out"
 		if l.Stream == "e" {
 			st = "err"
+		} else if l.Stream == "combined" {
+			st = "combined"
 		}
 		lines = append(lines, fmt.Sprintf("%s %s %s",
 			time.UnixMilli(l.TSMs).UTC().Format("15:04:05.000"), st, l.Line))

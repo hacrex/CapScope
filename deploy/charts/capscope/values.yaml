@@ -3,9 +3,22 @@
 
 # --- Image ---
 image:
-  repository: capscope/capscope
+  repository: ghcr.io/hacrex/capscope
   pullPolicy: IfNotPresent
-  tag: "latest"
+  # Use the packaged chart appVersion unless an explicit tag is supplied.
+  tag: ""
+
+# Kubernetes observes only the release namespace. Docker is a separate,
+# explicit compatibility mode for nodes with a local Docker Engine.
+runtime: kubernetes
+kubernetes:
+  labelSelector: "app.kubernetes.io/name!=capscope"
+  pollInterval: "10s"
+  metrics: false
+  backoffEvents: false
+
+# Default Secret name is <release fullname>-auth. Required key: password.
+existingSecret: ""
 
 # --- Service ---
 service:
@@ -34,7 +47,7 @@ ingress:
 rbac:
   enabled: true
   serviceAccount:
-    name: capscope
+    name: ""
     annotations: {}
     automountServiceAccountToken: true
 
@@ -58,9 +71,7 @@ resources:
 # --- Environment variables ---
 env:
   # --- Authentication ---
-  # Set AUTH_PASS to require authentication. Leave empty to disable (not
-  # recommended for production).
-  AUTH_PASS: ""
+  # The dashboard password comes from existingSecret.
   AUTH_USER: "admin"
   AUTH_PROVIDER: "local"
 
@@ -107,6 +118,8 @@ env:
 # --- Pod security context ---
 podSecurityContext:
   runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
   runAsUser: 1000
   fsGroup: 1000
 

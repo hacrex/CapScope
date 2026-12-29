@@ -1,8 +1,8 @@
 # CapScope — Step-by-Step Deployment Guide (all platforms)
 
-One guide for every supported platform: **CapRover, Coolify, Dokploy, Dokku, and Podman**
+One guide for every supported platform: **CapRover, Coolify, Dokploy, Dokku, Podman and Kubernetes**
 (plus plain Docker / Portainer). Detailed per-platform docs live next to this file
-([CAPROVER](../../docs/CAPROVER.md) · [COOLIFY](COOLIFY.md) · [DOKPLOY](DOKPLOY.md) ·
+([CAPROVER](../docs/CAPROVER.md) · [COOLIFY](COOLIFY.md) · [DOKPLOY](DOKPLOY.md) ·
 [DOKKU](DOKKU.md) · [OTHERS](OTHERS.md)); this is the ordered checklist version.
 
 ## What every platform needs (read once)
@@ -11,7 +11,7 @@ One guide for every supported platform: **CapRover, Coolify, Dokploy, Dokku, and
 |---|---|
 | `AUTH_PASS` set to a long random password | The server **refuses to start** without it |
 | Persistent volume at `/data` | SQLite DB (`capscope.db`), alert state, snapshots live there |
-| Docker Engine API access | Mount `/var/run/docker.sock`, or (safer) point `DOCKER_HOST=tcp://…` at a read-only socket proxy |
+| Runtime access | Docker socket proxy, local Podman socket or a namespace-scoped Kubernetes service account |
 | Exactly **one** replica | Two instances writing the same SQLite file corrupts data |
 | HTTPS enforced | Basic-auth credentials travel in clear text on plain HTTP |
 | Container port `8080` | `LISTEN=:8080` is baked into the image; health path `/healthz` (auth-free) |
@@ -79,14 +79,13 @@ set `DOCKER_HOST=tcp://srv-captain--docker-proxy:2375`. WebSocket support not ne
    `deploy/docker-compose.yml` (it builds from repo root and wires the socket + volume).
    *Or* use a **Dockerfile** service and add the mounts manually in Advanced → Volumes:
    `capscope-data:/data` and `/var/run/docker.sock:/var/run/docker.sock`.
-2. Environment tab: `AUTH_USER`, `AUTH_PASS` (**change the compose default `change-me`**),
+2. Set `CAPSCOPE_AUTH_PASS` for Compose or `AUTH_PASS` for a Dockerfile service,
    optionally `EXCLUDE=^dkp-`, `MAX_DB_MB`.
 3. Add a **Domain** bound to container port `8080`; enable Let's Encrypt/HTTPS.
 4. Health check path: `/healthz` (image also carries a Docker HEALTHCHECK).
 5. Caveats: Dokploy runs on Swarm — CapScope only sees containers on the node its task lands
    on; pin placement to your workload node. Never scale beyond 1 replica. For the safer
-   socket-proxy variant, uncomment the proxy block in `deploy/docker-compose.yml` and set
-   `DOCKER_HOST=tcp://socket-proxy:2375`.
+   socket-proxy variant, see the [production profile](PRODUCTION.md).
 
 ## 4. Dokku
 
@@ -111,48 +110,36 @@ the web proxy (`dokku ports:set capscope http:80:8080`). Keep `web=1` — do **n
 `ps:scale web=2`. Socket-proxy alternative: run tecnativa proxy on the app network, drop the
 socket mount, `dokku config:set capscope DOCKER_HOST=tcp://<proxy-name>:2375`, redeploy.
 
-## 5. Podman
+## 5. Rootless Podman
 
-Podman runs the same image; two differences from Docker:
-
-```bash
-# Build (podman build == docker build; use the alias or explicit podman)
-git clone <repo-url> capscope && cd capscope
-podman build -t capscope .
-
-# Run against the system (rootful) Podman API socket
-podman run -d --name capscope -p 8080:8080 \
-  -e AUTH_USER=admin -e AUTH_PASS='<generated>' \
-  -v capscope-data:/data \
-  -v /run/podman/podman.sock:/var/run/docker.sock \
-  --restart unless-stopped \
-  localhost/capscope
-```
-
-1. **Socket path.** Rootful: `/run/podman/podman.sock`. Rootless:
-   `/run/user/$UID/podman/podman.sock` (ensure `podman.socket` / `podman system service`
-   is active). Either mount it *at* `/var/run/docker.sock` (as above — no config change) or
-   skip the mount and set `-e DOCKER_HOST=unix:///run/podman/podman.sock`.
-2. **Rootless caveat.** Under rootless, CapScope sees only that user's containers; if the
-   sidebar populates but live tail/snapshots stay silent, switch to the rootful socket.
-3. Compose path: `podman-compose -f deploy/docker-compose.yml up -d --build` works, but
-   edit the socket line to the podman path first. The scratch image itself runs fine
-   (static binary, no daemon deps).
-4. Put a TLS reverse proxy (nginx/caddy/podman-based) in front of `:8080`; health `/healthz`.
+1. Build the current checkout with `make build` as the account that owns the workloads.
+2. Start the user socket with `systemctl --user start podman.socket`.
+3. Set `CONTAINER_RUNTIME=podman` and `PODMAN_SOCKET=$XDG_RUNTIME_DIR/podman/podman.sock`.
+4. Use a new database and a loopback listener. See the [complete Podman example](../docs/PODMAN.md).
 
 ## 6. Plain Docker / Portainer (bonus)
 
 ```bash
-cd deploy && docker compose up -d --build    # change AUTH_PASS in the compose file first
+read -rsp 'CapScope admin password: ' CAPSCOPE_AUTH_PASS
+echo
+export CAPSCOPE_AUTH_PASS
+cd deploy && docker compose up -d --build
 ```
 Portainer: Stacks → paste `deploy/docker-compose.yml`. Exclude noise with `EXCLUDE=^portainer`.
 
 ---
 
+## 7. Kubernetes
+
+1. Select a workload namespace and build a collector-enabled image available to its nodes.
+2. Create the admin password Secret and install the [Helm chart](charts/capscope/README.md).
+3. Port-forward the service and check **Crashes** for current or previous terminations.
+4. If you want CPU and memory samples, enable `kubernetes.metrics` and verify the cluster has a Metrics API provider.
+
 ## Post-deploy verification checklist (any platform)
 
-1. `curl -k https://<host>/healthz` → `200` (no auth required by design).
-2. Log in with Basic auth; sidebar lists containers within ~10 s of first deploy.
+1. Verify that `/healthz` returns HTTP 200 over a trusted connection.
+2. Sign in and check the sidebar after the first collection cycle.
 3. Open a container → **Live tail** streams (SSE; if silent, check proxy buffering).
 4. Search a known log string (FTS5) → results with timestamps.
 5. Crash a throwaway container → **Crashes** tab shows a snapshot; export markdown includes
@@ -165,10 +152,10 @@ Portainer: Stacks → paste `deploy/docker-compose.yml`. Exclude noise with `EXC
 | Symptom | Cause / fix |
 |---|---|
 | Container exits instantly with “AUTH_PASS …” | Password not set — set it in the platform env UI |
-| Sidebar empty | Socket not mounted / wrong path (Podman!) / `EXCLUDE` too greedy |
+| Sidebar empty | Verify the selected socket or namespace, pod access, label selector and `EXCLUDE` |
 | Live tail stalls | Reverse proxy buffering SSE — honor `X-Accel-Buffering: no` or disable buffering on `/api/logs/stream` |
 | Data gone after redeploy | `/data` not on a persistent volume |
 | Corrupt DB / locked errors | More than one replica running against the same volume — scale to 1 |
-| Only some containers visible (Swarm/Podman rootless) | Per-node/per-user API scope — pin placement or use rootful socket |
+| Only some containers visible (Swarm/Podman rootless) | Check the node placement or run the observer as the user that owns the workloads |
 
-Not supported: Kubernetes (Docker Engine API only), multi-replica HA.
+Use a single writer for the SQLite database. Multi-replica HA is unsupported.

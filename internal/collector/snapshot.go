@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"capscope/internal/diagnosis"
 	"capscope/internal/docker"
 	"capscope/internal/store"
 )
@@ -68,39 +69,10 @@ func humanDur(d time.Duration) string {
 // summarize produces a short rule-based explanation. It states what the data
 // shows and the usual meaning of the exit code, not a diagnosis.
 func summarize(kind string, exit int, peakMem, memLimit int64, errCount int, lastErr string, loop restartLoop) string {
-	var s string
-	switch {
-	case kind == "oom":
-		s = "Killed by the kernel OOM killer."
-		if memLimit > 0 && peakMem > 0 {
-			s += fmt.Sprintf(" Peak sampled memory was %s of a %s limit.", humanBytes(peakMem), humanBytes(memLimit))
-		}
-		s += " Raise the memory limit or look for a leak."
-	case kind == "unhealthy":
-		s = "Container is failing its Docker health check but is still running."
-		if memLimit > 0 && peakMem > 0 {
-			s += fmt.Sprintf(" Sampled memory is %s of a %s limit.", humanBytes(peakMem), humanBytes(memLimit))
-		}
-		s += " Check the health check command and the last error lines."
-	case kind == "clean_exit":
-		s = "Exited with code 0."
-	case exit == 137:
-		s = "Exit 137 (SIGKILL) without an OOM flag: killed from outside, for example docker kill, a Swarm stop timeout, or host memory pressure."
-	case exit == 143:
-		s = "Exit 143 (SIGTERM): stopped by a termination signal."
-	case exit == 139:
-		s = "Exit 139 (SIGSEGV): the process crashed with a segmentation fault."
-	case exit == 126:
-		s = "Exit 126: the entrypoint or command was found but is not executable."
-	case exit == 127:
-		s = "Exit 127: the entrypoint or command was not found. Check CMD and ENTRYPOINT."
-	case exit == 1:
-		s = "Exit 1: the application exited with a generic error. Check the last error lines."
-	default:
-		s = fmt.Sprintf("Exited with code %d.", exit)
-	}
-	if kind == "killed" {
-		s += " A stop signal was sent first, so this was likely a deploy, restart or manual stop."
+	report := diagnosis.Classify(store.Snapshot{Kind: kind, ExitCode: exit, OOMKilled: kind == "oom"})
+	s := report.Conclusion
+	if memLimit > 0 && peakMem > 0 {
+		s += fmt.Sprintf(" Peak sampled memory was %s of a %s limit.", humanBytes(peakMem), humanBytes(memLimit))
 	}
 	if loop.threshold > 0 && loop.count >= loop.threshold {
 		s += fmt.Sprintf(" This is the %s death within %s, so the container is likely restart-looping.", ordinal(loop.count), humanDur(loop.window))

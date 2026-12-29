@@ -54,6 +54,9 @@ var version = "dev"
 // Run connects to the hub, streams collected rows until ctx is cancelled,
 // reconnecting with backoff if the link drops.
 func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	if cfg.Runtime == "kubernetes" {
+		return errors.New("the Kubernetes collector requires serve mode")
+	}
 	if cfg.AgentHub == "" {
 		return errors.New("agent: AGENT_HUB is required in agent mode")
 	}
@@ -63,12 +66,12 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		cfg.AccessLog = "off"
 	}
 
-	dk, err := docker.New(cfg.DockerHost)
+	dk, err := docker.NewForRuntime(cfg.DockerHost, cfg.Runtime)
 	if err != nil {
 		return err
 	}
 	if err := dk.Ping(ctx); err != nil {
-		return fmt.Errorf("agent: cannot reach Docker at %s: %w", cfg.DockerHost, err)
+		return fmt.Errorf("agent: cannot reach container engine at %s: %w", cfg.DockerHost, err)
 	}
 
 	caPool, err := loadCAPool(cfg.AgentCACert)

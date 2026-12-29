@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"capscope/internal/diagnosis"
 	"capscope/internal/store"
 )
 
@@ -48,14 +49,16 @@ type incidentWrap struct {
 	MemMax     float64
 	IsOOM      bool
 	DeployLine string
+	Assessment diagnosis.Report
 }
 
 func incidentData(sn store.Snapshot) incidentWrap {
 	d := incidentWrap{
-		Snapshot:  sn,
-		When:      time.UnixMilli(sn.TS).UTC().Format("2006-01-02 15:04:05 UTC"),
-		Generated: time.Now().UTC().Format("2006-01-02 15:04 UTC"),
-		IsOOM:     sn.OOMKilled || sn.Kind == "oom",
+		Snapshot:   sn,
+		When:       time.UnixMilli(sn.TS).UTC().Format("2006-01-02 15:04:05 UTC"),
+		Generated:  time.Now().UTC().Format("2006-01-02 15:04 UTC"),
+		IsOOM:      sn.OOMKilled,
+		Assessment: diagnosis.Analyze(sn),
 	}
 	d.CPUSpark, d.MemSpark, d.MemMax = sparklines(sn.Metrics)
 	if sn.Deploy != nil {
@@ -134,13 +137,19 @@ const incidentTmplText = `<!doctype html>
 
 <table>
  <tr><td>Container</td><td><code>{{.Container}}</code> &middot; <code>{{.Image}}</code></td></tr>
- <tr><td>Outcome</td><td>{{if .IsOOM}}<span class="oom">OOM killed</span>{{else}}<span class="ok">exit code {{.ExitCode}}</span>{{end}}{{if .RestartCount}} &middot; restart count {{.RestartCount}}{{end}}{{if ge .RestartsWindow 2}} &middot; {{.RestartsWindow}} deaths in the restart window{{end}}</td></tr>
+ <tr><td>Outcome</td><td>{{if .IsOOM}}<span class="oom">OOM killed</span>{{else if eq .Kind "unhealthy"}}Health check failed{{else}}exit code {{.ExitCode}}{{end}}{{if .RestartCount}} &middot; restart count {{.RestartCount}}{{end}}{{if ge .RestartsWindow 2}} &middot; {{.RestartsWindow}} deaths in the restart window{{end}}</td></tr>
  <tr><td>Uptime</td><td>{{.UptimeSec}}s before the crash{{if .MemLimit}} &middot; memory limit {{.MemLimit}} bytes{{end}}</td></tr>
 {{if .Error}}<tr><td>Docker error</td><td><code>{{.Error}}</code></td></tr>{{end}}
 {{if .DeployLine}}<tr><td>Deploy before crash</td><td>{{.DeployLine}}</td></tr>{{end}}
 </table>
 
-<h2>Summary</h2>
+<h2>Assessment &middot; {{.Assessment.Confidence}}</h2>
+<div class="card">{{.Assessment.Conclusion}}
+<ul>{{range .Assessment.Evidence}}<li><strong>{{.Source}}</strong> &mdash; {{.Detail}}</li>{{end}}</ul>
+</div>
+<h2>Next checks</h2>
+<ul>{{range .Assessment.Checks}}<li><strong>{{.Action}}</strong> &mdash; {{.Detail}}</li>{{end}}</ul>
+<h2>Captured summary</h2>
 <div class="card">{{.Summary}}</div>
 
 {{if .Metrics}}
@@ -165,6 +174,8 @@ func init() {
 			st := "out"
 			if l.Stream == "e" {
 				st = "err"
+			} else if l.Stream == "combined" {
+				st = "combined"
 			}
 			return fmt.Sprintf("%s %s %s\n", time.UnixMilli(l.TSMs).UTC().Format("15:04:05.000"), st, l.Line)
 		},

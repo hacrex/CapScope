@@ -4,10 +4,11 @@ description: |
   CapScope: A self-hosted container log and stats viewer with persistent
   history, crash snapshots, access logs, and alerting.
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "latest"
 keywords:
   - docker
+  - kubernetes
   - logs
   - monitoring
   - caprover

@@ -4,17 +4,26 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"capscope/internal/k8s"
 )
 
 type Config struct {
-	Listen     string
-	DBPath     string
-	DockerHost string
+	Listen      string
+	DBPath      string
+	DockerHost  string
+	Runtime     string
+	Kube        k8s.Options
+	KubePoll    time.Duration
+	KubeMetrics bool
+	KubeBackOff bool
 
 	AuthUser    string
 	AuthPass    string
@@ -45,6 +54,7 @@ type Config struct {
 	MaxLineBytes  int
 	Redact        bool
 
+	RecorderEnabled       bool // persist local Docker lifecycle events
 	SnapshotKinds         map[string]bool
 	SnapshotLogLines      int
 	SnapshotLogRingMB     int // per-container in-memory log ring byte budget (MiB)
@@ -129,11 +139,10 @@ type Config struct {
 	OIDCClientID     string // OAuth 2.0 client ID
 	OIDCClientSecret string // OAuth 2.0 client secret
 
-	// OTLP ingestion (Phase 1): when OTEL_LISTEN is set, CapScope exposes an
-	// OTLP HTTP receiver at OTEL_PATH (default "/v1") accepting logs/metrics/
-	// traces from any OTel-instrumented workload.
-	OTELListen string // host:port for the OTLP receiver; empty disables OTLP ingestion
-	OTELPath   string // URL path prefix for OTLP endpoints, default "/v1"
+	// Optional OTLP/HTTP listener with independent write credentials.
+	OTELListen      string
+	OTELPath        string
+	OTELIngestToken string `json:"-"`
 
 	// Logs-to-metrics pipelines (Phase 2): PIPELINES_FILE points at a YAML
 	// file of ingest-time rollup rules, hot-reloaded on change.
@@ -180,6 +189,7 @@ func Load() (Config, error) {
 		Listen:                     env("LISTEN", ":8080"),
 		DBPath:                     env("DB_PATH", "/data/capscope.db"),
 		DockerHost:                 env("DOCKER_HOST", "unix:///var/run/docker.sock"),
+		Runtime:                    env("CONTAINER_RUNTIME", "docker"),
 		AuthUser:                   env("AUTH_USER", "admin"),
 		AuthPass:                   os.Getenv("AUTH_PASS"),
 		AllowNoAuth:                envBool("ALLOW_NO_AUTH", false, &errs),
@@ -194,6 +204,7 @@ func Load() (Config, error) {
 		SnapshotLogRingMB:          envInt("SNAPSHOT_LOG_RING_MB", 2, &errs),
 		SSERowBuffer:               envInt("SSE_SUB_BUFFER_ROWS", 1024, &errs),
 		WriterBuffer:               envInt("SSE_WRITER_BUFFER_ROWS", 2048, &errs),
+		RecorderEnabled:            envBool("RECORDER_ENABLED", true, &errs),
 		SnapshotKinds:              map[string]bool{},
 		RestartLoopCount:           envInt("RESTART_LOOP_COUNT", 3, &errs),
 		AccessLog:                  env("ACCESS_LOG", "auto"),
@@ -234,6 +245,7 @@ func Load() (Config, error) {
 		OIDCClientSecret:           env("OIDC_CLIENT_SECRET", ""),
 		OTELListen:                 env("OTEL_LISTEN", ""),
 		OTELPath:                   env("OTEL_PATH", "/v1"),
+		OTELIngestToken:            env("OTEL_INGEST_TOKEN", ""),
 		PipelinesFile:              env("PIPELINES_FILE", ""),
 		ArchiveBucket:              env("ARCHIVE_BUCKET", ""),
 		ArchivePrefix:              env("ARCHIVE_PREFIX", "capscope/"),
@@ -324,6 +336,40 @@ func Load() (Config, error) {
 	c.Include = rx("INCLUDE")
 	c.Exclude = rx("EXCLUDE")
 
+	switch c.Runtime {
+	case "docker":
+	case "podman":
+		sock := os.Getenv("PODMAN_SOCKET")
+		if !filepath.IsAbs(sock) || filepath.Clean(sock) != sock || strings.ContainsAny(sock, "?#%") || sock == "/" {
+			errs = append(errs, errors.New("PODMAN_SOCKET must be an absolute local socket path"))
+		}
+		c.DockerHost = "unix://" + sock
+	case "kubernetes":
+		const account = "/var/run/secrets/kubernetes.io/serviceaccount/"
+		c.DockerHost = ""
+		c.Kube = k8s.Options{
+			Endpoint:  env("K8S_API_URL", "https://kubernetes.default.svc"),
+			Namespace: os.Getenv("K8S_NAMESPACE"),
+			Selector:  os.Getenv("K8S_LABEL_SELECTOR"),
+			TokenFile: env("K8S_TOKEN_FILE", account+"token"),
+			CAFile:    env("K8S_CA_FILE", account+"ca.crt"),
+		}
+		c.KubePoll = dur("K8S_POLL_INTERVAL", "10s")
+		c.KubeMetrics = envBool("K8S_METRICS", false, &errs)
+		c.KubeBackOff = envBool("K8S_BACKOFF_EVENTS", false, &errs)
+		if c.KubePoll < 2*time.Second || c.KubePoll > 5*time.Minute {
+			errs = append(errs, errors.New("K8S_POLL_INTERVAL must be between 2s and 5m"))
+		}
+		if err := c.Kube.Validate(); err != nil {
+			errs = append(errs, err)
+		}
+	default:
+		errs = append(errs, errors.New("CONTAINER_RUNTIME must be docker, podman or kubernetes"))
+	}
+	if c.Runtime != "docker" && c.AppBackupEnabled != "" {
+		errs = append(errs, errors.New("application backup requires the Docker runtime"))
+	}
+
 	switch c.AuthProvider {
 	case "local":
 	case "proxy":
@@ -342,8 +388,29 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("AUTH_PROVIDER must be local, proxy or oidc (got %q)", c.AuthProvider))
 	}
 	// A password is only needed for local (password) auth.
-	if c.AuthProvider == "local" && c.AuthPass == "" && !c.AllowNoAuth {
-		errs = append(errs, errors.New("AUTH_PASS is required (set ALLOW_NO_AUTH=true only for local testing)"))
+	if c.AuthProvider == "local" {
+		switch strings.ToLower(strings.TrimSpace(c.AuthPass)) {
+		case "":
+			if c.AuthPass != "" || !c.AllowNoAuth {
+				errs = append(errs, errors.New("AUTH_PASS is required (set ALLOW_NO_AUTH=true only for local testing)"))
+			} else {
+				host, _, err := net.SplitHostPort(c.Listen)
+				if err != nil || !net.ParseIP(host).IsLoopback() {
+					errs = append(errs, errors.New("ALLOW_NO_AUTH requires a loopback IP in LISTEN, e.g. 127.0.0.1:8080"))
+				}
+			}
+		case "change-me", "changeme":
+			errs = append(errs, errors.New("replace the example AUTH_PASS with a unique password"))
+		}
+	}
+	if c.OTELListen != "" {
+		if !regexp.MustCompile(`^[A-Za-z0-9._~+/-]{32,256}={0,2}$`).MatchString(c.OTELIngestToken) {
+			errs = append(errs, errors.New("OTEL_LISTEN requires a dedicated OTEL_INGEST_TOKEN of 32 to 256 bearer token characters"))
+		}
+		c.OTELPath = strings.TrimSuffix(c.OTELPath, "/")
+		if !regexp.MustCompile(`^(/[A-Za-z0-9_-]+)+$`).MatchString(c.OTELPath) {
+			errs = append(errs, errors.New("OTEL_PATH must be an absolute path with simple segments, e.g. /v1"))
+		}
 	}
 	switch c.AccessLog {
 	case "auto", "all", "off":

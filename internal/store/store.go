@@ -31,6 +31,8 @@ type Store struct {
 	normalized  atomic.Bool  // true after NormalizeSchema has removed container/app columns from logs
 }
 
+const addAlertDelivery = `ALTER TABLE alerts ADD COLUMN delivery TEXT NOT NULL DEFAULT '';`
+
 var migrations = []string{
 	`CREATE TABLE logs(
 	   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,7 +134,7 @@ var migrations = []string{
 	// alert history table can show whether each firing actually reached
 	// someone. "sent" = at least one channel succeeded, "failed" = all
 	// attempted channels errored, "" = not yet recorded (older rows).
-	`ALTER TABLE alerts ADD COLUMN delivery TEXT NOT NULL DEFAULT '';`,
+	addAlertDelivery,
 
 	// Deploy markers (V9): a user (or CI) records a release so the charts and
 	// the log timeline can show it, and a crash can be correlated with the
@@ -320,6 +322,8 @@ var migrations = []string{
 	 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
 	 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor);
 	 CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action);`,
+	otlpMigration,
+	recorderMigration,
 }
 
 // Open creates or migrates the database at path.
@@ -335,7 +339,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	w.SetMaxOpenConns(1)
-	if err := migrate(w); err != nil {
+	if err := migrate(context.Background(), w); err != nil {
 		w.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -345,7 +349,14 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	r.SetMaxOpenConns(4)
-	return &Store{w: w, r: r}, nil
+	s := &Store{w: w, r: r}
+	var hasContainer int
+	if err := w.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM pragma_table_info('logs') WHERE name='container'`).Scan(&hasContainer); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	s.normalized.Store(hasContainer == 0)
+	return s, nil
 }
 
 func (s *Store) Close() error {
@@ -353,23 +364,41 @@ func (s *Store) Close() error {
 	return s.w.Close()
 }
 
-func migrate(db *sql.DB) error {
+func migrate(ctx context.Context, db *sql.DB) error {
 	var v int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
+	}
+	if v < 0 || v > len(migrations) {
+		return fmt.Errorf("unsupported database schema version %d (supported 0 through %d)", v, len(migrations))
+	}
+	// v0.6 used schema 6 for deploys. Later builds inserted alerts.delivery
+	// at that same position. Check the live schema even after a subsequent
+	// upgrade, since those databases may have skipped the column forever.
+	if v >= 6 {
+		var missing bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deploys')
+			AND NOT EXISTS(SELECT 1 FROM pragma_table_info('alerts') WHERE name='delivery')`).Scan(&missing); err != nil {
+			return err
+		}
+		if missing {
+			if _, err := db.ExecContext(ctx, addAlertDelivery); err != nil {
+				return fmt.Errorf("repair v0.6 alert history: %w", err)
+			}
+		}
 	}
 	for i := v; i < len(migrations); i++ {
 		if i == 0 {
 			// Only effective before the first table exists; lets retention shrink the file.
-			if _, err := db.Exec("PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
+			if _, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
 				return err
 			}
 		}
-		tx, err := db.Begin()
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			tx.Rollback()
 			// Heal a half-applied upgrade: an earlier build may already have
 			// created this migration's objects (e.g. the deploys table) while
@@ -377,15 +406,15 @@ func migrate(db *sql.DB) error {
 			// an intermediate image that shipped the schema early. Instead of
 			// fatal-looping on "already exists", skip past the migration once
 			// we've confirmed its objects really are present.
-			if isDuplicateSchemaErr(err) && migrationObjectsExist(db, i) {
-				if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+			if isDuplicateSchemaErr(err) && migrationObjectsExist(ctx, db, i) {
+				if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
 					return err
 				}
 				continue
 			}
 			return err
 		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -399,16 +428,17 @@ func migrate(db *sql.DB) error {
 // ---- types ----
 
 type LogRow struct {
-	ID          int64  `json:"id"`
-	TS          int64  `json:"-"` // unix nanoseconds
-	TSMs        int64  `json:"ts"`
-	ContainerID string `json:"container_id"`
-	Container   string `json:"container"`
-	App         string `json:"app"`
-	HostID      string `json:"host_id,omitempty"` // agent host that collected the row (Phase 4.4)
-	Stream      string `json:"stream"`            // "o" | "e"
-	Level       string `json:"level"`
-	Line        string `json:"line"`
+	ID          int64       `json:"id"`
+	TS          int64       `json:"-"` // unix nanoseconds
+	TSMs        int64       `json:"ts"`
+	ContainerID string      `json:"container_id"`
+	Container   string      `json:"container"`
+	App         string      `json:"app"`
+	HostID      string      `json:"host_id,omitempty"` // agent host that collected the row (Phase 4.4)
+	Stream      string      `json:"stream"`            // "o" | "e"
+	Level       string      `json:"level"`
+	Line        string      `json:"line"`
+	OTLP        *LogContext `json:"otlp,omitempty"`
 }
 
 type MetricPoint struct {
@@ -434,6 +464,7 @@ type ContainerRow struct {
 }
 
 type Snapshot struct {
+	Kubernetes     *PodEvidence    `json:"kubernetes,omitempty"`
 	ID             int64           `json:"id"`
 	TS             int64           `json:"ts"`
 	HostID         string          `json:"host_id,omitempty"` // agent host the container ran on (Phase 4.4)
@@ -1193,17 +1224,21 @@ type AccessRow struct {
 
 // InsertLogs writes a batch in one transaction and fills in each row's ID.
 func (s *Store) InsertLogs(rows []LogRow) error {
+	return s.InsertLogsContext(context.Background(), rows)
+}
+
+func (s *Store) InsertLogsContext(ctx context.Context, rows []LogRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	tx, err := s.w.Begin()
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	if s.normalized.Load() {
 		stmt, err := tx.Prepare(`INSERT INTO logs(ts,container_id,host_id,stream,level,line) VALUES(?,?,?,?,?,?)`)
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 		defer stmt.Close()
@@ -1219,7 +1254,7 @@ func (s *Store) InsertLogs(rows []LogRow) error {
 	} else {
 		stmt, err := tx.Prepare(`INSERT INTO logs(ts,container_id,container,app,host_id,stream,level,line) VALUES(?,?,?,?,?,?,?,?)`)
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 		defer stmt.Close()
@@ -1231,6 +1266,22 @@ func (s *Store) InsertLogs(rows []LogRow) error {
 				return err
 			}
 			r.ID, _ = res.LastInsertId()
+		}
+	}
+	for i := range rows {
+		r := &rows[i]
+		if r.OTLP == nil {
+			continue
+		}
+		meta, err := json.Marshal(r.OTLP)
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO otlp_log_context(log_id, app, container, context) VALUES(?,?,?,?)`,
+			r.ID, r.App, r.Container, string(meta)); err != nil {
+			_ = tx.Rollback()
+			return err
 		}
 	}
 	return tx.Commit()
@@ -1396,7 +1447,7 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogRow, error) {
 	if q.AfterID > 0 || q.Asc {
 		order = "ASC"
 	}
-	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line FROM logs_view" + where + " ORDER BY id " + order
+	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line, otlp FROM logs_view" + where + " ORDER BY id " + order
 	if q.Regex == nil {
 		query += " LIMIT ?"
 		args = append(args, q.Limit)
@@ -1410,7 +1461,7 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogRow, error) {
 	scanned := 0
 	for rows.Next() {
 		var r LogRow
-		if err := rows.Scan(&r.ID, &r.TS, &r.ContainerID, &r.Container, &r.App, &r.HostID, &r.Stream, &r.Level, &r.Line); err != nil {
+		if err := scanLog(rows, &r); err != nil {
 			return nil, err
 		}
 		r.TSMs = r.TS / 1_000_000
@@ -1455,7 +1506,7 @@ func (s *Store) queryLogsFTS(ctx context.Context, q LogQuery) ([]LogRow, error) 
 	if q.AfterID > 0 {
 		order = "ASC"
 	}
-	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line FROM logs_view" + where + " ORDER BY id " + order + " LIMIT ?"
+	query := "SELECT id, ts, container_id, container, app, host_id, stream, level, line, otlp FROM logs_view" + where + " ORDER BY id " + order + " LIMIT ?"
 	args = append(args, q.Limit)
 	rows, err := s.r.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1465,7 +1516,7 @@ func (s *Store) queryLogsFTS(ctx context.Context, q LogQuery) ([]LogRow, error) 
 	out := make([]LogRow, 0, 64)
 	for rows.Next() {
 		var r LogRow
-		if err := rows.Scan(&r.ID, &r.TS, &r.ContainerID, &r.Container, &r.App, &r.HostID, &r.Stream, &r.Level, &r.Line); err != nil {
+		if err := scanLog(rows, &r); err != nil {
 			return nil, err
 		}
 		r.TSMs = r.TS / 1_000_000
@@ -1694,6 +1745,14 @@ func (s *Store) ListHosts(ctx context.Context) ([]Host, error) {
 func (s *Store) InsertSnapshot(sn Snapshot) (int64, error) {
 	logs, _ := json.Marshal(sn.Logs)
 	metrics, _ := json.Marshal(sn.Metrics)
+	// Reuse the existing snapshot metadata column for a typed pod projection.
+	if sn.Kubernetes != nil {
+		var err error
+		sn.Inspect, err = json.Marshal(sn.Kubernetes)
+		if err != nil {
+			return 0, err
+		}
+	}
 	insp := string(sn.Inspect)
 	if insp == "" {
 		insp = "{}"
@@ -1827,7 +1886,13 @@ func (s *Store) GetSnapshot(ctx context.Context, id int64) (Snapshot, error) {
 	}
 	_ = json.Unmarshal([]byte(logs), &sn.Logs)
 	_ = json.Unmarshal([]byte(metrics), &sn.Metrics)
-	sn.Inspect = json.RawMessage(insp)
+	if strings.HasPrefix(sn.ContainerID, "k8s:") {
+		if err := json.Unmarshal([]byte(insp), &sn.Kubernetes); err != nil {
+			return sn, err
+		}
+	} else {
+		sn.Inspect = json.RawMessage(insp)
+	}
 	return sn, nil
 }
 
@@ -2400,7 +2465,10 @@ func (s *Store) Prune(ctx context.Context, logs, metrics, snaps time.Duration) (
 	}{
 		{"logs", "ts", now.Add(-logs).UnixNano(), logs},
 		{"metrics", "ts", now.Add(-metrics).UnixMilli(), metrics},
+		{"otlp_metrics", "ts", now.Add(-metrics).UnixNano(), metrics},
+		{"spans", "start_ts", now.Add(-logs).UnixNano(), logs},
 		{"snapshots", "ts", now.Add(-snaps).UnixMilli(), snaps},
+		{"container_events", "time_ns", now.Add(-snaps).UnixNano(), snaps},
 		{"access", "ts", now.Add(-logs).UnixMilli(), logs}, // parsed requests share the log retention
 	} {
 		if j.keep <= 0 {
@@ -2448,7 +2516,7 @@ func (s *Store) EnforceSize(ctx context.Context, maxBytes int64) (int64, error) 
 			return deleted, err
 		}
 		trimmed := false
-		for _, table := range []string{"logs", "metrics", "access", "snapshots", "alerts", "deploys"} {
+		for _, table := range []string{"logs", "metrics", "otlp_metrics", "spans", "access", "container_events", "snapshots", "alerts", "deploys"} {
 			var n int64
 			if err := s.r.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
 				return deleted, err
@@ -2498,12 +2566,16 @@ func (s *Store) PrunePerApp(ctx context.Context, ret map[string]time.Duration) (
 			cutoff    int64
 		}{
 			{"logs", "ts", cutoff},
+			{"otlp_metrics", "ts", cutoff},
+			{"spans", "start_ts", cutoff},
+			{"container_events", "time_ns", cutoff},
 			{"access", "ts", now.Add(-keep).UnixMilli()},
 		} {
 			var query string
 			if tbl.name == "logs" {
-				// After normalization, logs no longer has an app column; match via containers.
-				query = fmt.Sprintf(`DELETE FROM %s WHERE container_id IN (SELECT id FROM containers WHERE app=?) AND %s<?`, tbl.name, tbl.col)
+				query = `DELETE FROM logs WHERE id IN (SELECT id FROM logs_view WHERE app=? AND ts<?)`
+			} else if tbl.name == "spans" {
+				query = `DELETE FROM spans WHERE service=? AND start_ts<?`
 			} else {
 				query = fmt.Sprintf(`DELETE FROM %s WHERE app=? AND %s<?`, tbl.name, tbl.col)
 			}
@@ -2634,7 +2706,7 @@ func (s *Store) NormalizeSchema(ctx context.Context) error {
 		return fmt.Errorf("normalize: copy logs: %w", err)
 	}
 	// 3. Swap tables.
-	if _, err := tx.ExecContext(ctx, `DROP TABLE logs`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DROP VIEW IF EXISTS logs_view; DROP TABLE logs`); err != nil {
 		return fmt.Errorf("normalize: drop logs: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE logs_n RENAME TO logs`); err != nil {
@@ -2661,12 +2733,8 @@ func (s *Store) NormalizeSchema(ctx context.Context) error {
 		INSERT INTO logs_fts(logs_fts) VALUES('rebuild');`); err != nil {
 		return fmt.Errorf("normalize: rebuild FTS5: %w", err)
 	}
-	// 6. Compatibility view: old column set via JOIN with containers.
-	if _, err := tx.ExecContext(ctx, `
-		CREATE VIEW logs_view AS
-		  SELECT l.id, l.ts, l.container_id, c.name AS container, c.app AS app,
-		         l.host_id, l.stream, l.level, l.line
-		  FROM logs l JOIN containers c ON l.container_id = c.id`); err != nil {
+	// 6. Rebuild the view and context cleanup trigger on the new table.
+	if _, err := tx.ExecContext(ctx, otlpLogView); err != nil {
 		return fmt.Errorf("normalize: create logs_view: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -2893,7 +2961,7 @@ func (s *Store) ListDeploys(ctx context.Context, app string, sinceMs, untilMs in
 // "did a deploy just before this crash?".
 func (s *Store) DeployBefore(ctx context.Context, app string, beforeMs int64) (Deploy, error) {
 	var d Deploy
-	err := s.r.QueryRowContext(ctx, `SELECT id,ts,app,version,note FROM deploys WHERE app=? AND ts<=? ORDER BY id DESC LIMIT 1`, app, beforeMs).Scan(&d.ID, &d.TS, &d.App, &d.Version, &d.Note)
+	err := s.r.QueryRowContext(ctx, `SELECT id,ts,app,version,note FROM deploys WHERE app=? AND ts<=? ORDER BY ts DESC, id DESC LIMIT 1`, app, beforeMs).Scan(&d.ID, &d.TS, &d.App, &d.Version, &d.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Deploy{}, nil
 	}
@@ -2919,7 +2987,7 @@ func isDuplicateSchemaErr(err error) bool {
 // every object named by a CREATE statement in mig must exist; otherwise the
 // "already exists" error came from something unexpected and the migration
 // should still fail loudly.
-func migrationObjectsExist(db *sql.DB, i int) bool {
+func migrationObjectsExist(ctx context.Context, db *sql.DB, i int) bool {
 	seen := 0
 	for _, line := range strings.Split(migrations[i], "\n") {
 		line = strings.TrimSpace(line)
@@ -2942,7 +3010,7 @@ func migrationObjectsExist(db *sql.DB, i int) bool {
 		}
 		var n int
 		q := `SELECT count(*) FROM sqlite_master WHERE type=? AND name=?`
-		if err := db.QueryRow(q, kind, name).Scan(&n); err != nil || n == 0 {
+		if err := db.QueryRowContext(ctx, q, kind, name).Scan(&n); err != nil || n == 0 {
 			return false
 		}
 		// Indexes and triggers live inside the same migration as their table;
@@ -2958,7 +3026,7 @@ func migrationObjectsExist(db *sql.DB, i int) bool {
 	cols := 0
 	for _, m := range regexp.MustCompile(`(?i)ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)`).FindAllStringSubmatch(migrations[i], -1) {
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, m[1], m[2]).Scan(&n); err != nil || n == 0 {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, m[1], m[2]).Scan(&n); err != nil || n == 0 {
 			return false
 		}
 		cols++

@@ -20,19 +20,20 @@ import (
 	"capscope/internal/appbackup"
 	"capscope/internal/auth"
 	"capscope/internal/backup"
+	"capscope/internal/cleanup"
 	"capscope/internal/collector"
 	"capscope/internal/config"
 	"capscope/internal/docker"
 	"capscope/internal/forward"
+	"capscope/internal/hardening"
 	"capscope/internal/hub"
 	"capscope/internal/hubagent"
-	"capscope/internal/cleanup"
-	"capscope/internal/hardening"
-	"capscope/internal/safeedit"
+	"capscope/internal/k8s"
 	"capscope/internal/opentelemetry"
 	"capscope/internal/pipeline"
-	"capscope/internal/update"
+	"capscope/internal/safeedit"
 	"capscope/internal/store"
+	"capscope/internal/update"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -59,12 +60,10 @@ func serve(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if cfg.AuthPass == "" {
-		if cfg.AuthProvider == "proxy" {
-			log.Warn("AUTH_PROVIDER=proxy: trusting the " + cfg.ProxyUserHeader + " header from anyone who reaches this port; publish only the reverse proxy and keep CapScope on an internal network")
-		} else {
-			log.Warn("authentication is disabled (ALLOW_NO_AUTH=true); anyone who can reach this port can read all container logs")
-		}
+	if cfg.AuthProvider == "proxy" {
+		log.Warn("proxy authentication trusts an identity header from every connection. Isolate the listener behind the proxy", "header", cfg.ProxyUserHeader)
+	} else if cfg.AuthProvider == "local" && cfg.AuthPass == "" {
+		log.Warn("local authentication is disabled. Local users can read all container logs")
 	}
 	if dir := filepath.Dir(cfg.DBPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -77,7 +76,13 @@ func serve(log *slog.Logger) error {
 	}
 	defer st.Close()
 
-	dk, err := docker.New(cfg.DockerHost)
+	var dk *docker.Client
+	var kube *k8s.Client
+	if cfg.Runtime == "kubernetes" {
+		kube, err = k8s.New(cfg.Kube)
+	} else {
+		dk, err = docker.NewForRuntime(cfg.DockerHost, cfg.Runtime)
+	}
 	if err != nil {
 		return err
 	}
@@ -134,15 +139,6 @@ func serve(log *slog.Logger) error {
 	// P3.3: Update center — opt-in update check.
 	updChecker := update.New(version, "ghcr.io/hacrex/capscope", cfg.UpdateCheckInterval, log)
 
-	// P3.2: Hardening scorecard scanner.
-	hardeningScanner := hardening.New(dk, log)
-
-	// P3.1: Server cleanup scanner.
-	cleanupScanner := cleanup.New(dk, log)
-
-	// P2.1: Safe Edit — container configuration changes with auto-rollback.
-	safeEditEditor := safeedit.New(dk, ab, bk, log)
-
 	// Alerts (A1 to A7): an engine over the store, fed by hot-reloaded rules
 	// and notification channels. Runs independently of Docker connectivity.
 	chans := alerts.BuildChannels(cfg.AlertWebhookURL, cfg.AlertTelegramTok, cfg.AlertTelegramChat, cfg.AlertSlackURL, cfg.AlertDiscordURL, cfg.AlertNtfyURL, cfg.AlertNtfyToken, cfg.AlertPagerDutyKey, cfg.AlertOpsgenieKey)
@@ -193,7 +189,14 @@ func serve(log *slog.Logger) error {
 		}
 	}
 	done := make(chan struct{})
-	go func() { mgr.Run(ctx); close(done) }()
+	go func() {
+		defer close(done)
+		if kube != nil {
+			mgr.RunKubernetes(ctx, kube)
+			return
+		}
+		mgr.Run(ctx)
+	}()
 
 	// Log forwarding (P3): forward collected rows to Loki and/or
 	// Elasticsearch for long-term retention beyond SQLite's size cap.
@@ -264,7 +267,7 @@ func serve(log *slog.Logger) error {
 		}
 	}()
 
-	if cfg.UpdateCheck {
+	if cfg.UpdateCheck && dk != nil {
 		up := alerts.NewUpdater(mgr, func(ctx context.Context, image string) ([]string, error) {
 			ii, err := dk.ImageInspect(ctx, image)
 			if err != nil {
@@ -286,10 +289,14 @@ func serve(log *slog.Logger) error {
 		api.WithIncidents(st),
 		api.WithAppBackup(ab),
 		api.WithTotp(cfg.AppBackupEnabled != ""),
-		api.WithCleanup(cleanupScanner),
-		api.WithHardening(hardeningScanner),
 		api.WithUpdateCheck(updChecker),
-		api.WithSafeEdit(safeEditEditor),
+	}
+	if cfg.Runtime == "docker" {
+		opts = append(opts,
+			api.WithCleanup(cleanup.New(dk, log)),
+			api.WithHardening(hardening.New(dk, log)),
+			api.WithSafeEdit(safeedit.New(dk, ab, bk, log)),
+		)
 	}
 	if cfg.AuthProvider != "proxy" {
 		// Sessions persist HMAC-signed next to the DB, so a restart does not
@@ -320,16 +327,17 @@ func serve(log *slog.Logger) error {
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second, // no WriteTimeout: SSE streams are long-lived
 	}
-	// OTLP ingestion (Phase 1): when OTEL_LISTEN is set, expose an OTLP HTTP
-	// receiver at /v1/logs, /v1/metrics, /v1/traces on a separate listen
-	// address. Auth reuses the same session/proxy-header middleware as the
-	// REST API (Phase 1 exit criteria).
+	// Serve OTLP separately from browser sessions and long-lived SSE.
 	if cfg.OTELListen != "" {
-		otlpr := opentelemetry.New(mgr.Sink(), log)
+		otlpr := opentelemetry.New(st, h.Publish)
 		otlpSrv := &http.Server{
 			Addr:              cfg.OTELListen,
-			Handler:           s.OTELHandler(otlpr.Handler()),
-			ReadHeaderTimeout: 10 * time.Second,
+			Handler:           otlpr.Handler(cfg.OTELPath, cfg.OTELIngestToken),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    16 << 10,
 		}
 		otlpLn, err := net.Listen("tcp", cfg.OTELListen)
 		if err != nil {
@@ -387,26 +395,25 @@ func serve(log *slog.Logger) error {
 		log.Info("hubagent: agent ingestion enabled", "listen", cfg.AgentHubListen)
 	}
 
-	// Background Docker health: retry ping until Docker is reachable.
-	// The UI shows "connecting" until the first successful ping, then live-tail
-	// and snapshot collection start automatically.
-	go func() {
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			if ctx.Err() != nil {
-				return
+	if dk != nil {
+		go func() {
+			ticker := time.NewTicker(3 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				if ctx.Err() != nil {
+					return
+				}
+				pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err := dk.Ping(pctx)
+				cancel()
+				if err == nil {
+					log.Info("container engine connected", "runtime", cfg.Runtime, "host", cfg.DockerHost)
+					return
+				}
+				log.Debug("container engine not yet reachable", "host", cfg.DockerHost, "err", err)
 			}
-			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := dk.Ping(pctx)
-			cancel()
-			if err == nil {
-				log.Info("docker connected", "host", cfg.DockerHost)
-				return
-			}
-			log.Debug("docker not yet reachable", "host", cfg.DockerHost, "err", err)
-		}
-	}()
+		}()
+	}
 
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -418,7 +425,7 @@ func serve(log *slog.Logger) error {
 		defer c()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("capscope started", "listen", cfg.Listen, "db", cfg.DBPath, "docker", cfg.DockerHost)
+	log.Info("capscope started", "listen", cfg.Listen, "db", cfg.DBPath, "runtime", cfg.Runtime)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

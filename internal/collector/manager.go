@@ -40,7 +40,7 @@ type Manager struct {
 
 	mu      sync.Mutex
 	tracked map[string]*tracker
-	lastTS  map[string]int64 // per container id: newest log timestamp accepted (ns)
+	lastTS  map[string]logPosition // last accepted timestamp and number of lines at that instant
 	// Flags from oom/kill events of containers without a tracker, kept so a
 	// death replayed after downtime (C8) is still classified correctly.
 	pending map[string]pendingEv
@@ -109,7 +109,7 @@ func NewManager(cfg config.Config, dk *docker.Client, st *store.Store, h *hub.Hu
 		accessRows:    make(chan store.AccessRow, 1024),
 		accDet:        access.NewDetector(cfg.AccessLog),
 		tracked:       map[string]*tracker{},
-		lastTS:        map[string]int64{},
+		lastTS:        map[string]logPosition{},
 		pending:       map[string]pendingEv{},
 		lastUnhealthy: map[string]int64{},
 		hostID:        cfg.AgentHostID,
@@ -117,7 +117,7 @@ func NewManager(cfg config.Config, dk *docker.Client, st *store.Store, h *hub.Hu
 	// Host-level metrics (host CPU/mem) are charted beside per-container
 	// metrics in /api/overview. The sampler reads /proc directly and is
 	// independent of Docker; skip it in agent mode where there is no local UI.
-	if st != nil {
+	if st != nil && cfg.Runtime != "kubernetes" {
 		m.host = NewHostSampler()
 	}
 	// GeoIP country labels for access-log rows (C9.7): open the MMDB once and
@@ -257,12 +257,6 @@ func (m *Manager) Containers(hostID string) []ContainerInfo {
 // filter names the local daemon (fill the host block) or a remote host
 // (report only the id/name and hide the rest).
 func (m *Manager) HostID() string { return m.hostID }
-
-// Sink returns this manager's row sink: SQLite+hub in serve mode, or the
-// transport stream in agent mode. The OTLP receiver reuses it so OTLP logs
-// and metrics flow into the same storage and live-tail path as Docker
-// collection.
-func (m *Manager) Sink() Sink { return m.sink }
 
 // HostCurrent returns the newest host CPU% (0-100 of total capacity) and mem%
 // (0-100 of MemTotal) readings, or (0, 0) until the first sample lands.
@@ -509,6 +503,29 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 
 // ---- logs ----
 
+type logPosition struct {
+	ns    int64
+	count int
+}
+
+// Older Podman compatibility streams emit whole seconds. On reconnect,
+// reread the boundary and skip only the prefix already consumed there.
+// The stream owns replay, while the manager protects the shared position.
+func (pos *logPosition) accept(ns int64, replay *logPosition, podman bool) bool {
+	if ns < pos.ns || (ns == pos.ns && !podman) {
+		return false
+	}
+	if ns == replay.ns && replay.count > 0 {
+		replay.count--
+		return false
+	}
+	if ns != pos.ns {
+		*pos = logPosition{ns: ns}
+	}
+	pos.count++
+	return true
+}
+
 func (m *Manager) logLoop(ctx context.Context, t *tracker) {
 	defer close(t.logDone)
 	for ctx.Err() == nil {
@@ -517,12 +534,15 @@ func (m *Manager) logLoop(ctx context.Context, t *tracker) {
 		m.mu.Lock()
 		last := m.lastTS[t.id]
 		m.mu.Unlock()
-		if last > 0 {
-			since = time.Unix(0, last+1)
+		if last.ns > 0 {
+			since = time.Unix(0, last.ns+1)
+			if m.cfg.Runtime == "podman" {
+				since = time.Unix(0, last.ns-1)
+			}
 		} else {
 			tail = strconv.Itoa(m.cfg.InitialTail)
 		}
-		err := m.dk.Logs(ctx, t.id, t.tty, since, tail, m.cfg.MaxLineBytes, func(l docker.LogLine) { m.handleLine(ctx, t, l) })
+		err := m.dk.Logs(ctx, t.id, t.tty, since, tail, m.cfg.MaxLineBytes, func(l docker.LogLine) { m.handleLine(ctx, t, l, &last) })
 		if ctx.Err() != nil || t.isExited() {
 			return
 		}
@@ -536,25 +556,23 @@ func (m *Manager) logLoop(ctx context.Context, t *tracker) {
 	}
 }
 
-func (m *Manager) handleLine(ctx context.Context, t *tracker, l docker.LogLine) {
+func (m *Manager) handleLine(ctx context.Context, t *tracker, l docker.LogLine, replay *logPosition) {
 	ts := l.TS
 	if ts.IsZero() {
 		ts = time.Now()
 	}
 	n := ts.UnixNano()
-	m.mu.Lock()
-	if !l.TS.IsZero() && n <= m.lastTS[t.id] {
+	// A missing timestamp never advances the cursor.
+	if !l.TS.IsZero() {
+		m.mu.Lock()
+		pos := m.lastTS[t.id]
+		if !pos.accept(n, replay, m.cfg.Runtime == "podman") {
+			m.mu.Unlock()
+			return
+		}
+		m.lastTS[t.id] = pos
 		m.mu.Unlock()
-		return // already stored before a reconnect
 	}
-	// Only real Docker timestamps advance the cursor: a zero-TS line gets a
-	// wall-clock stamp, and advancing lastTS to it would make every subsequent
-	// (correctly timestamped, older-looking) line look like a duplicate and be
-	// silently dropped.
-	if !l.TS.IsZero() && n > m.lastTS[t.id] {
-		m.lastTS[t.id] = n
-	}
-	m.mu.Unlock()
 
 	text := l.Text
 	if m.cfg.Redact {
@@ -823,10 +841,17 @@ func (m *Manager) eventLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		m.log.Warn("docker event stream ended, reconnecting", "err", err)
+		m.log.Warn("container event stream ended, reconnecting", "err", err)
 		sleepCtx(ctx, 2*time.Second)
 		m.reconcile(ctx)
 	}
+}
+
+func (m *Manager) cursorKey() string {
+	if m.cfg.Runtime == "podman" {
+		return "podman_event_cursor_ns"
+	}
+	return "event_cursor_ns"
 }
 
 // catchUpStart returns where the event stream should start: the last event
@@ -837,7 +862,7 @@ func (m *Manager) catchUpStart(ctx context.Context) time.Time {
 	now := time.Now()
 	var ns int64
 	if m.st != nil {
-		ns = m.st.StateGet(ctx, "event_cursor_ns")
+		ns = m.st.StateGet(ctx, m.cursorKey())
 	}
 	if ns <= 0 {
 		return now
@@ -846,7 +871,7 @@ func (m *Manager) catchUpStart(ctx context.Context) time.Time {
 	if gap <= 0 || gap > maxCatchUp {
 		return now
 	}
-	m.log.Info("replaying docker events missed while CapScope was down", "gap", gap.Round(time.Second))
+	m.log.Info("replaying container events missed while CapScope was down", "gap", gap.Round(time.Second))
 	return time.Unix(0, ns)
 }
 
@@ -867,7 +892,7 @@ func (m *Manager) saveCursor(ns int64, force bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if m.st != nil {
-		if err := m.st.StateSet(ctx, "event_cursor_ns", ns); err != nil {
+		if err := m.st.StateSet(ctx, m.cursorKey(), ns); err != nil {
 			m.log.Debug("save event cursor failed", "err", err)
 			return
 		}
@@ -879,6 +904,8 @@ func (m *Manager) handleEvent(ctx context.Context, ev docker.Event) {
 	if ev.Type != "container" {
 		return
 	}
+	ev = normalizeHealth(ev)
+	m.recordLifecycle(ctx, ev)
 	id := ev.Actor.ID
 	// A6: fan alert-relevant lifecycle events into the collector sink (if
 	// wired by main; an event rule decides about firing). The app name comes
@@ -900,7 +927,7 @@ func (m *Manager) handleEvent(ctx context.Context, ev docker.Event) {
 				ce.Container = strings.TrimPrefix(ev.Actor.Attributes["name"], "/")
 			}
 			if ce.App == "" && ce.Container != "" {
-				ce.App, _ = AppName(ce.Container, nil)
+				ce.App, _ = AppName(ce.Container, ev.Actor.Attributes)
 			}
 			if ev.Action == "die" {
 				ce.ExitCode, _ = strconv.Atoi(ev.Actor.Attributes["exitCode"])
@@ -1059,7 +1086,7 @@ func (m *Manager) finishDie(ctx context.Context, t *tracker, id string, exit int
 		// via the transport sink instead of snapshotted locally.
 		return
 	}
-	if ok, _ := m.st.SnapshotExists(ctx, id, "", dieMs); ok {
+	if ok, _ := m.st.SnapshotExists(ctx, id, t.hostID, dieMs); ok {
 		return // this death was already snapshotted (replayed event)
 	}
 	loop := m.deathLoop(ctx, id, dieMs)
@@ -1124,6 +1151,9 @@ func (m *Manager) rebuildTracker(ctx context.Context, id string) *tracker {
 	}
 	name := strings.TrimPrefix(insp.Name, "/")
 	app, replica := AppName(name, insp.Config.Labels)
+	if m.excluded(name, app) {
+		return nil
+	}
 	now := time.Now()
 	t := &tracker{
 		id: id, name: name, app: app, replica: replica, image: insp.Config.Image, hostID: m.hostID,

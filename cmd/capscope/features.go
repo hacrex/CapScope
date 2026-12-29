@@ -66,14 +66,14 @@ func features(log *slog.Logger) error {
 	}
 	fmt.Println()
 	fmt.Println("Enable a feature by setting its backing env var (see README.md).")
-	fmt.Println("OTEL_LISTEN turns on the OTLP receiver; PIPELINES_FILE turns on")
+	fmt.Println("OTEL_LISTEN and OTEL_INGEST_TOKEN enable the OTLP receiver. PIPELINES_FILE turns on")
 	fmt.Println("logs-to-metrics pipelines; ARCHIVE_BUCKET turns on Parquet archiving.")
 	return nil
 }
 
 func otlpWhy(cfg config.Config) string {
 	if cfg.OTELListen == "" {
-		return "set OTEL_LISTEN (host:port) to enable OTLP HTTP receiver"
+		return "set OTEL_LISTEN (host:port) and OTEL_INGEST_TOKEN to enable OTLP HTTP receiver"
 	}
 	return fmt.Sprintf("OTEL_LISTEN=%s, OTEL_PATH=%s", cfg.OTELListen, cfg.OTELPath)
 }

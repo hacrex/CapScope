@@ -1,0 +1,14 @@
+# The server only embeds assets under internal/web/static.
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+**/.env*
+**/*.db
+**/*.db-*
+**/*.sessions
+**/*.key
+**/*.pem

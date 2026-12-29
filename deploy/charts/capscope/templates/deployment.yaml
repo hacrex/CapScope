@@ -1,3 +1,10 @@
+{{- if not (has .Values.runtime (list "kubernetes" "docker")) }}
+{{- fail "runtime must be kubernetes or docker" }}
+{{- end }}
+{{- if and (eq .Values.runtime "kubernetes") (not .Values.rbac.serviceAccount.automountServiceAccountToken) }}
+{{- fail "Kubernetes collection requires the service account token" }}
+{{- end }}
+{{- $auth := default (printf "%s-auth" (include "capscope.fullname" .)) .Values.existingSecret }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,6 +13,8 @@ metadata:
     {{- include "capscope.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "capscope.selectorLabels" . | nindent 6 }}
@@ -41,15 +50,33 @@ spec:
             - name: LISTEN
               value: ":8080"
             - name: DB_PATH
-              value: "/data/capscope.db"
+              value: {{ .Values.env.DB_PATH | quote }}
+            - name: CONTAINER_RUNTIME
+              value: {{ .Values.runtime | quote }}
+            {{- if eq .Values.runtime "kubernetes" }}
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: K8S_POLL_INTERVAL
+              value: {{ .Values.kubernetes.pollInterval | quote }}
+            - name: K8S_LABEL_SELECTOR
+              value: {{ .Values.kubernetes.labelSelector | quote }}
+            - name: K8S_BACKOFF_EVENTS
+              value: {{ .Values.kubernetes.backoffEvents | quote }}
+            - name: K8S_METRICS
+              value: {{ .Values.kubernetes.metrics | quote }}
+            {{- else }}
             - name: DOCKER_HOST
-              value: "unix:///var/run/docker.sock"
+              value: {{ .Values.env.DOCKER_HOST | quote }}
+            {{- end }}
+            {{- if eq .Values.env.AUTH_PROVIDER "local" }}
             - name: AUTH_PASS
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "capscope.fullname" . }}-auth
+                  name: {{ $auth | quote }}
                   key: password
-              optional: true
+            {{- end }}
             - name: AUTH_USER
               value: {{ .Values.env.AUTH_USER | quote }}
             - name: AUTH_PROVIDER
@@ -118,9 +145,8 @@ spec:
             - name: SMTP_PASS
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "capscope.fullname" . }}-auth
+                  name: {{ $auth | quote }}
                   key: smtp_pass
-              optional: true
             {{- end }}
             {{- if .Values.env.SMTP_FROM }}
             - name: SMTP_FROM
@@ -137,23 +163,31 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if eq .Values.runtime "docker" }}
             - name: docker-socket
               mountPath: /var/run/docker.sock
               readOnly: true
-            {{- if .Values.persistence.enabled }}
-            - name: data
-              mountPath: /data
             {{- end }}
+            - name: data
+              mountPath: {{ .Values.persistence.mountPath | quote }}
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        {{- if eq .Values.runtime "docker" }}
         - name: docker-socket
           hostPath:
             path: /var/run/docker.sock
             type: Socket
-        {{- if .Values.persistence.enabled }}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
         - name: data
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ include "capscope.fullname" . }}-data
-        {{- end }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
