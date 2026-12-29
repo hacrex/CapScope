@@ -1,9 +1,10 @@
 export GOFLAGS ?= -mod=mod
+VERSION := $(shell cat VERSION)
 TAGS := sqlite_omit_load_extension fts5
 
 .PHONY: build test run demo docker lint
 build:
-	CGO_ENABLED=1 go build -trimpath -tags "$(TAGS)" -o bin/capscope ./cmd/capscope
+	CGO_ENABLED=1 go build -trimpath -tags "$(TAGS)" -ldflags "-X main.version=$(VERSION)" -o bin/capscope ./cmd/capscope
 
 lint:
 	golangci-lint run

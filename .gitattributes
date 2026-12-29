@@ -1,0 +1,3 @@
+# Keep local runtime state and prebuilt demo binaries out of source archives.
+/data export-ignore
+/.demo/fakedaemon export-ignore

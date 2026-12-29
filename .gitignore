@@ -19,6 +19,7 @@ Thumbs.db
 bin/
 /preview/
 capscope-linux
+data/*.sessions
 data/*.db
 data/*.db-shm
 data/*.db-wal

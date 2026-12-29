@@ -1,15 +1,15 @@
 # CapScope Changelog
 
-## Unreleased
+## v1.0.0 — 2026-12-29
 
-### v1.0 preview
+### Release highlights
 
 - Preserve lifecycle events and export bounded recordings. Investigate a failure with evidence-based explanations and the Incident Time Machine.
 - Support rootless Podman and one Kubernetes namespace. The Helm chart selects Kubernetes by default. Existing Docker chart users can retain the Docker runtime with `runtime=docker`.
 - Accept OTLP/HTTP logs, traces and metrics with an independent ingest credential. Existing receivers need `OTEL_INGEST_TOKEN` before startup.
 - Reject example local passwords and restrict unauthenticated development to loopback. Review volume permissions before adopting the non-root production profile.
 - Repair the schema version 6 collision that could leave v0.6 alert history unreadable. Reject unsupported schema versions. Rehearse upgrade, restart and rollback with the historical server.
-- Build a commit-specific preview with Linux binaries, an offline AMD64 Docker image, a matching Helm package, checksums and benchmark output. See the [upgrade guide](docs/RELEASE.md).
+- Ship Linux AMD64 and ARM64 binaries, an offline AMD64 Docker image, Helm chart 0.2.0, checksums and benchmark output. See the [upgrade guide](docs/RELEASE.md).
 
 ### Bug fixes
 - `fix(api)`: dropped a duplicated `sn.GitCommit != ""` condition in crash advice (`internal/api/dashboard.go`) that `go vet` flagged as redundant and which broke the `internal/api` build.

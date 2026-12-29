@@ -11,7 +11,7 @@ Two containers exited with code 137. Docker recorded an out-of-memory kill for o
 
 Open **Crashes** and choose an incident. The **Incident Time Machine** puts lifecycle events, logs, CPU, memory and the latest deploy marker in time order. The crash assessment shows which facts support its conclusion and what to check next. Exit 137 alone leaves the cause unknown.
 
-[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md) · [Review the v1.0 preview and upgrade guide](docs/RELEASE.md)
+[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md) · [Download v1.0.0](https://github.com/hacrex/CapScope/releases/tag/v1.0.0) · [Upgrade safely](docs/RELEASE.md)
 
 One Go binary with an embedded dashboard. No external database is required.
 
@@ -70,19 +70,19 @@ Start the user socket and point the native binary at its absolute path. [Podman 
 
 These quick starts bind the dashboard to loopback. They give CapScope access to the Docker daemon, including write operations even with a `:ro` socket mount. For a server, use the [restricted socket proxy and non-root production profile](deploy/PRODUCTION.md).
 
-Choose a unique password and save it in a password manager. For a new volume, run the following in Bash.
+Load the verified [AMD64 image archive](docs/RELEASE.md) or run `docker build -t ghcr.io/hacrex/capscope:v1.0.0 .` from a checkout of the `v1.0.0` tag. Choose a unique password and save it in a password manager. For a new volume, run the following in Bash.
 
 ```bash
 read -rsp 'CapScope admin password: ' AUTH_PASS
 echo
 export AUTH_PASS
-docker run -d --name capscope \
+docker run -d --pull=never --name capscope \
   -p 127.0.0.1:8080:8080 \
   -e AUTH_USER=admin -e AUTH_PASS \
   -v capscope-data:/data \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   --restart unless-stopped \
-  ghcr.io/hacrex/capscope:latest
+  ghcr.io/hacrex/capscope:v1.0.0
 unset AUTH_PASS
 ```
 
@@ -191,7 +191,7 @@ If you already run a forward-auth proxy, let it own authentication:
 ```yaml
 services:
   capscope:
-    image: ghcr.io/hacrex/capscope:latest
+    image: ghcr.io/hacrex/capscope:v1.0.0
     environment:
       AUTH_PROVIDER: proxy            # no AUTH_PASS needed
       PROXY_USER_HEADER: Remote-User  # the header your proxy sets after auth
@@ -375,7 +375,7 @@ go test ./...
 go vet ./...
 
 # build
-go build -o capscope ./cmd/capscope
+make build
 ```
 
 Issues and pull requests are welcome. See `docs/` for the PRD, architecture notes, and API reference.
