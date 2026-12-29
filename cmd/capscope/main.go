@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-// version is set at build time with -ldflags "-X capscope/cmd version=...".
+// version is set at build time with -ldflags "-X main.version=...".
 // It defaults to "dev".
 var version = "dev"
 

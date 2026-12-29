@@ -5,7 +5,8 @@
 image:
   repository: ghcr.io/hacrex/capscope
   pullPolicy: IfNotPresent
-  tag: "latest"
+  # Use the packaged chart appVersion unless an explicit tag is supplied.
+  tag: ""
 
 # Kubernetes observes only the release namespace. Docker is a separate,
 # explicit compatibility mode for nodes with a local Docker Engine.

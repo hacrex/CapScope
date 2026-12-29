@@ -17,6 +17,7 @@ Thumbs.db
 
 # local build artifacts and runtime data
 bin/
+/preview/
 capscope-linux
 data/*.db
 data/*.db-shm

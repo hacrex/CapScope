@@ -32,11 +32,11 @@ func TestMigrateReleaseSchemas(t *testing.T) {
 				if tc.omitDelivery && migrations[i] == addAlertDelivery {
 					continue
 				}
-				if _, err := db.Exec(migrations[i]); err != nil {
+				if _, err := db.ExecContext(t.Context(), migrations[i]); err != nil {
 					t.Fatalf("setup migration %d: %v", i, err)
 				}
 			}
-			if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d;
+			if _, err := db.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d;
 				INSERT INTO deploys(ts,app,version,note) VALUES(1,'web','v1','');
 				INSERT INTO alerts(ts,rule,app,kind,message) VALUES(1,'loop','web','restart','before');`, tc.version)); err != nil {
 				t.Fatal(err)
@@ -44,7 +44,7 @@ func TestMigrateReleaseSchemas(t *testing.T) {
 			want := ""
 			if !tc.omitDelivery {
 				want = "sent"
-				if _, err := db.Exec("UPDATE alerts SET delivery='sent'"); err != nil {
+				if _, err := db.ExecContext(t.Context(), "UPDATE alerts SET delivery='sent'"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -58,7 +58,7 @@ func TestMigrateReleaseSchemas(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = s.Close() })
 				var version int
-				if err := s.r.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
+				if err := s.r.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
 					t.Fatalf("version %d on pass %d, err %v", version, pass, err)
 				}
 				alerts, err := s.ListAlerts(t.Context(), "web", 10)
@@ -89,7 +89,7 @@ func TestRejectUnknownSchemaBeforeMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = db.Close() })
-		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
+		if _, err := db.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
 			t.Fatal(err)
 		}
 		if s, err := Open(path); err == nil {
@@ -97,10 +97,10 @@ func TestRejectUnknownSchemaBeforeMigration(t *testing.T) {
 			t.Fatalf("opened unsupported schema %d", version)
 		}
 		var unchanged, objects int
-		if err := db.QueryRow("PRAGMA user_version").Scan(&unchanged); err != nil || unchanged != version {
+		if err := db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&unchanged); err != nil || unchanged != version {
 			t.Fatalf("unsupported version changed to %d: %v", unchanged, err)
 		}
-		if err := db.QueryRow("SELECT count(*) FROM sqlite_master").Scan(&objects); err != nil || objects != 0 {
+		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_master").Scan(&objects); err != nil || objects != 0 {
 			t.Fatalf("unexpected schema changes: %d %v", objects, err)
 		}
 	}

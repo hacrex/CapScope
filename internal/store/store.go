@@ -339,7 +339,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	w.SetMaxOpenConns(1)
-	if err := migrate(w); err != nil {
+	if err := migrate(context.Background(), w); err != nil {
 		w.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -364,9 +364,9 @@ func (s *Store) Close() error {
 	return s.w.Close()
 }
 
-func migrate(db *sql.DB) error {
+func migrate(ctx context.Context, db *sql.DB) error {
 	var v int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
 	if v < 0 || v > len(migrations) {
@@ -377,12 +377,12 @@ func migrate(db *sql.DB) error {
 	// upgrade, since those databases may have skipped the column forever.
 	if v >= 6 {
 		var missing bool
-		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deploys')
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deploys')
 			AND NOT EXISTS(SELECT 1 FROM pragma_table_info('alerts') WHERE name='delivery')`).Scan(&missing); err != nil {
 			return err
 		}
 		if missing {
-			if _, err := db.Exec(addAlertDelivery); err != nil {
+			if _, err := db.ExecContext(ctx, addAlertDelivery); err != nil {
 				return fmt.Errorf("repair v0.6 alert history: %w", err)
 			}
 		}
@@ -390,15 +390,15 @@ func migrate(db *sql.DB) error {
 	for i := v; i < len(migrations); i++ {
 		if i == 0 {
 			// Only effective before the first table exists; lets retention shrink the file.
-			if _, err := db.Exec("PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
+			if _, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
 				return err
 			}
 		}
-		tx, err := db.Begin()
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 			tx.Rollback()
 			// Heal a half-applied upgrade: an earlier build may already have
 			// created this migration's objects (e.g. the deploys table) while
@@ -406,15 +406,15 @@ func migrate(db *sql.DB) error {
 			// an intermediate image that shipped the schema early. Instead of
 			// fatal-looping on "already exists", skip past the migration once
 			// we've confirmed its objects really are present.
-			if isDuplicateSchemaErr(err) && migrationObjectsExist(db, i) {
-				if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+			if isDuplicateSchemaErr(err) && migrationObjectsExist(ctx, db, i) {
+				if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
 					return err
 				}
 				continue
 			}
 			return err
 		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -2987,7 +2987,7 @@ func isDuplicateSchemaErr(err error) bool {
 // every object named by a CREATE statement in mig must exist; otherwise the
 // "already exists" error came from something unexpected and the migration
 // should still fail loudly.
-func migrationObjectsExist(db *sql.DB, i int) bool {
+func migrationObjectsExist(ctx context.Context, db *sql.DB, i int) bool {
 	seen := 0
 	for _, line := range strings.Split(migrations[i], "\n") {
 		line = strings.TrimSpace(line)
@@ -3010,7 +3010,7 @@ func migrationObjectsExist(db *sql.DB, i int) bool {
 		}
 		var n int
 		q := `SELECT count(*) FROM sqlite_master WHERE type=? AND name=?`
-		if err := db.QueryRow(q, kind, name).Scan(&n); err != nil || n == 0 {
+		if err := db.QueryRowContext(ctx, q, kind, name).Scan(&n); err != nil || n == 0 {
 			return false
 		}
 		// Indexes and triggers live inside the same migration as their table;
@@ -3026,7 +3026,7 @@ func migrationObjectsExist(db *sql.DB, i int) bool {
 	cols := 0
 	for _, m := range regexp.MustCompile(`(?i)ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)`).FindAllStringSubmatch(migrations[i], -1) {
 		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, m[1], m[2]).Scan(&n); err != nil || n == 0 {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, m[1], m[2]).Scan(&n); err != nil || n == 0 {
 			return false
 		}
 		cols++

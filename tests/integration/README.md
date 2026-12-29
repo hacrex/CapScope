@@ -24,3 +24,9 @@ To include the browser check locally, make `playwright-core@1.56.1` available to
 The Runtimes workflow uses a separate Linux runner per engine. [Podman](../../docs/PODMAN.md) runs rootless with a private service socket.
 
 Run `bash tests/integration/kubernetes.sh` from the project root with Docker, kind, kubectl, Helm, jq, curl, OpenSSL and Bash on a disposable Linux host. It writes a temporary kubeconfig, builds CapScope locally, starts a uniquely named kind cluster, loads the fixture images and installs the local chart. The script checks namespace permissions, captures a previous execution that ended while CapScope was stopped, restarts CapScope on the same PVC, deletes the workload and verifies that the recording survives. It also checks a real cgroup OOM and repeated application failures. The suite enables namespace Event reads for the live test, requires explicit backoff evidence and verifies that the default chart omits this permission. The exit trap deletes only the test cluster and the locally tagged test image.
+
+## Release rehearsal
+
+Set `CAPSCOPE_TEST_METRICS=1` when running the kind suite to include a live Metrics Server v0.9.2. This path requires Kubernetes 1.34 or later, curl and sha256sum. It verifies the downloaded manifest against its pinned digest. Only the temporary kind cluster uses the test-only kubelet certificate exception. CapScope still verifies the API server. The suite checks access before and after a Helm upgrade, collects two CPU and memory buckets for a single execution and checks history after pod deletion.
+
+The [release guide](../../docs/RELEASE.md) describes the v0.6 upgrade and restore rehearsal, artifact verification and benchmark workloads. Run `bash scripts/check-upgrade.sh /path/to/capscope` with the matching Linux preview executable. All fixture databases and the mock Docker socket live inside a temporary directory.

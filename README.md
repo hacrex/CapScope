@@ -5,13 +5,13 @@
 [![GitHub stars](https://img.shields.io/github/stars/hacrex/CapScope?style=social)](https://github.com/hacrex/CapScope)
 [![GitHub last commit](https://img.shields.io/github/last-commit/hacrex/CapScope)](https://github.com/hacrex/CapScope/commits/main)
 
-**Find out what happened before a Docker container disappeared.**
+**Find out what happened before a container disappeared.**
 
 Two containers exited with code 137. Docker recorded an out-of-memory kill for one and a signal for the other. CapScope keeps the events, last log lines and resource samples in SQLite so you can see what happened after both containers are gone.
 
 Open **Crashes** and choose an incident. The **Incident Time Machine** puts lifecycle events, logs, CPU, memory and the latest deploy marker in time order. The crash assessment shows which facts support its conclusion and what to check next. Exit 137 alone leaves the cause unknown.
 
-[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md)
+[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md) · [Review the v1.0 preview and upgrade guide](docs/RELEASE.md)
 
 One Go binary with an embedded dashboard. No external database is required.
 
@@ -24,7 +24,7 @@ One Go binary with an embedded dashboard. No external database is required.
 | **Live logs** | Per-app sidebar, virtual-scrolled live tail over SSE, pause/follow, load older, split view for up to 4 replicas side by side, click any JSON line to pretty-print it, and a live CPU/memory header chip for the selected container |
 | **Search history** | FTS5 full-text search over persisted logs, regex mode, or raw SQL (`SELECT` over `logs`, `metrics`, `containers`, `snapshots`, `access` via `/api/sql`); filter by level, stream, and replica |
 | **History after redeploy** | Logs and CPU/memory samples persist in SQLite with age and size retention; search an app's logs long after its container is gone |
-| **[Container Black Box Recorder](docs/RECORDER.md)** | Record local Docker lifecycle events, including OOM, health changes, signals and removal. Export a bounded incident window as JSON |
+| **[Container Black Box Recorder](docs/RECORDER.md)** | Record Docker and Podman lifecycle events or derive execution history from Kubernetes pod status. Export a bounded incident window as JSON |
 | **Crash snapshots** | Exit code, OOM evidence, restart count, uptime, log tail, captured metrics and suggested checks. Export Markdown or standalone HTML |
 | **Incident Time Machine** | Step through the evidence around a crash, filter by source and return to the moment of failure |
 | **Restart-loop detection** | Counts deaths per container in a sliding window; flags loops with a `↻` badge in the UI |

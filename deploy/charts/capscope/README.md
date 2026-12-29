@@ -26,6 +26,7 @@ Sign in at [localhost](http://127.0.0.1:8080) as `admin`. The Secret seeds the f
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
+| `image.tag` | Empty | Use the chart appVersion. The source chart uses `latest` and preview packages select the matching preview tag |
 | `runtime` | `kubernetes` | Use the local release namespace. Explicit `docker` mode mounts the host engine socket |
 | `existingSecret` | `<fullname>-auth` | Required key `password` for local auth |
 | `kubernetes.labelSelector` | `app.kubernetes.io/name!=capscope` | Skip the observer itself. Set an application selector to narrow collection |
