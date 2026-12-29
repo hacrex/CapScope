@@ -1,5 +1,6 @@
 # The server only embeds assets under internal/web/static.
 **
+!VERSION
 !go.mod
 !go.sum
 !cmd/

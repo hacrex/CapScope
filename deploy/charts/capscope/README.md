@@ -4,7 +4,7 @@ Chart 0.2.0 deploys one CapScope instance per namespace. The default uses the Ku
 
 ## Install
 
-Use a Kubernetes cluster with a default StorageClass and an existing workload namespace. For a pre-release build, set the repository and tag to an image built from this checkout and available to the cluster. The registry's current `latest` tag may predate the native collector.
+Use a Kubernetes cluster with a default StorageClass and an existing workload namespace. Load the [v1.0.0 AMD64 image archive](https://github.com/hacrex/CapScope/releases/tag/v1.0.0) on the nodes or set the repository and tag to an image you made available to the cluster. The release includes an offline archive. The chart does not upload it to a registry.
 
 ```bash
 ns=shop
@@ -14,8 +14,8 @@ printf '%s' "$password" | kubectl -n "$ns" create secret generic capscope-auth -
 unset password
 helm upgrade --install capscope ./deploy/charts/capscope \
   --namespace "$ns" \
-  --set-string image.repository="$CAPSCOPE_IMAGE_REPOSITORY" \
-  --set-string image.tag="$CAPSCOPE_IMAGE_TAG" \
+  --set-string image.repository="${CAPSCOPE_IMAGE_REPOSITORY:-ghcr.io/hacrex/capscope}" \
+  --set-string image.tag="${CAPSCOPE_IMAGE_TAG:-v1.0.0}" \
   --wait
 kubectl -n "$ns" port-forward service/capscope 8080:8080
 ```
@@ -26,7 +26,7 @@ Sign in at [localhost](http://127.0.0.1:8080) as `admin`. The Secret seeds the f
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| `image.tag` | Empty | Use the chart appVersion. The source chart uses `latest` and preview packages select the matching preview tag |
+| `image.tag` | Empty | Use the chart appVersion. The release uses `v1.0.0` and preview packages select the matching preview tag |
 | `runtime` | `kubernetes` | Use the local release namespace. Explicit `docker` mode mounts the host engine socket |
 | `existingSecret` | `<fullname>-auth` | Required key `password` for local auth |
 | `kubernetes.labelSelector` | `app.kubernetes.io/name!=capscope` | Skip the observer itself. Set an application selector to narrow collection |

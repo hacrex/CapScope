@@ -7,8 +7,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=dev
-RUN case "$VERSION" in ""|*[!a-zA-Z0-9._-]*) exit 1 ;; esac \
+ARG VERSION
+RUN VERSION="${VERSION:-$(cat VERSION)}" \
+    && case "$VERSION" in ""|*[!a-zA-Z0-9._-]*) exit 1 ;; esac \
     && CGO_ENABLED=0 go build -mod=readonly -trimpath -tags "sqlite_omit_load_extension fts5" \
     -ldflags="-s -w -X main.version=$VERSION" -o /out/capscope ./cmd/capscope
 # Named volumes inherit the image directory owner on first use. Keep /tmp

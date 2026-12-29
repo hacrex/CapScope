@@ -3,17 +3,23 @@
 set -euo pipefail
 out=$(realpath -m "${1:?supply a new output directory}")
 if [[ -e $out ]]; then
-    echo "Use a new directory for the preview" >&2
+    echo "Use a new directory for the bundle" >&2
     exit 1
 fi
 sha=$(git rev-parse --verify HEAD)
-suffix="preview.g${sha:0:12}"
-version="v1.0.0-$suffix"
+version=$(git show "$sha:VERSION")
+[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION" >&2; exit 1; }
+case ${2:-} in
+    "") suffix="-preview.g${sha:0:12}" ;;
+    --release) suffix="" ;;
+    *) echo "Expected an optional --release flag" >&2; exit 1 ;;
+esac
+version="$version$suffix"
 image="ghcr.io/hacrex/capscope:$version"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/src" "$tmp/files"
-git archive "$sha" .dockerignore Dockerfile go.mod go.sum cmd internal deploy/charts/capscope \
+git archive "$sha" .dockerignore Dockerfile VERSION go.mod go.sum cmd internal deploy/charts/capscope \
     LICENSE docs/RELEASE.md | tar -xf - -C "$tmp/src"
 (
     cd "$tmp/src"
@@ -24,7 +30,7 @@ git archive "$sha" .dockerignore Dockerfile go.mod go.sum cmd internal deploy/ch
             -o "$tmp/files/capscope-linux-$arch" ./cmd/capscope
     done
     chart=deploy/charts/capscope
-    chart_version="$(awk '/^version:/ {print $2}' "$chart/Chart.yaml")-$suffix"
+    chart_version="$(awk '/^version:/ {print $2}' "$chart/Chart.yaml")$suffix"
     helm lint "$chart"
     helm package "$chart" --version "$chart_version" --app-version "$version" --destination "$tmp/files"
     helm template capscope "$tmp/files/capscope-$chart_version.tgz" > "$tmp/rendered.yaml"

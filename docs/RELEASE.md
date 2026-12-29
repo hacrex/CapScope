@@ -1,6 +1,6 @@
-# CapScope v1.0 preview
+# CapScope v1.0.0
 
-This is a pre-release build for evaluation. The release checks package a specific Git commit without creating a Git tag, publishing a registry image or deploying to your cluster. Check the source commit in `BUILD-INFO` against the PR you reviewed. Use the artifact from a successful run of **Release checks**. The artifact expires after 14 days.
+**Find out why a container stopped, even after it disappears.** Open **Crashes** and choose a snapshot to replay the final log lines, resource samples and lifecycle events alongside the most recent deploy. CapScope stores the evidence in SQLite and serves the dashboard from one Go binary.
 
 ## What changed
 
@@ -9,32 +9,44 @@ This is a pre-release build for evaluation. The release checks package a specifi
 - The standalone server defaults to Docker. Rootless Podman uses an explicit local socket. Kubernetes reads a single namespace through its HTTPS API. The Helm chart defaults to Kubernetes.
 - The SQLite upgrade repairs historical databases missing the alert delivery column. Unsupported schema versions fail at startup.
 
-## Inspect a preview
+## Install on Linux
 
-Extract the GitHub Actions ZIP into an empty directory. From that directory on Linux, verify all files before running a binary. The checksums detect file corruption. Verify the origin of the workflow run separately.
-
-```bash
-sha256sum --check SHA256SUMS
-cat BUILD-INFO VERSION
-case "$(uname -m)" in
-  x86_64) arch=amd64 ;;
-  aarch64) arch=arm64 ;;
-  *) echo "Unsupported architecture" >&2; exit 1 ;;
-esac
-chmod +x "capscope-linux-$arch"
-"./capscope-linux-$arch" version
-```
-
-The native binaries target Linux AMD64 and ARM64. Only the Docker archive targets AMD64. To inspect the image on an isolated AMD64 Docker engine, run the following from the extracted directory.
+Download the executable for your architecture and `SHA256SUMS` from the [v1.0.0 assets](https://github.com/hacrex/CapScope/releases/tag/v1.0.0). In a clean directory with those files, run the following in Bash.
 
 ```bash
-docker load -i capscope-linux-amd64.docker.tar.gz
-image="ghcr.io/hacrex/capscope:$(cat VERSION)"
-docker run --rm --network none --pull=never "$image" version
-helm template capscope ./capscope-*.tgz --namespace shop
+(
+  set -eo pipefail
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64) arch=arm64 ;;
+    *) echo "Unsupported architecture" >&2; exit 1 ;;
+  esac
+  binary="capscope-linux-$arch"
+  awk -v f="$binary" '$2 == f' SHA256SUMS | sha256sum --check -
+  chmod +x "$binary"
+  "./$binary" version
+)
 ```
 
-The local image tag matches the packaged chart. For a test cluster, load the image into the nodes or override `image.repository` and `image.tag` with a reviewed build available there. The chart expects a password Secret named `<fullname>-auth` with key `password`. For a new deployment use a separate empty volume and a dedicated namespace.
+Expect `capscope v1.0.0`. See the [quick start](https://github.com/hacrex/CapScope/blob/v1.0.0/README.md#quick-start) for credentials and runtime selection. For an upgrade, read the steps below before opening an existing database.
+
+### Docker and Kubernetes
+
+The release includes an offline **Linux AMD64** Docker image and Helm chart **0.2.0**. Download `capscope-linux-amd64.docker.tar.gz` and `capscope-0.2.0.tgz` alongside `SHA256SUMS`. The following commands verify both archives, load the local image and render the chart without deploying it.
+
+```bash
+(
+  set -eo pipefail
+  for file in capscope-linux-amd64.docker.tar.gz capscope-0.2.0.tgz; do
+    awk -v f="$file" '$2 == f' SHA256SUMS | sha256sum --check -
+  done
+  docker load -i capscope-linux-amd64.docker.tar.gz
+  docker run --rm --network none --pull=never ghcr.io/hacrex/capscope:v1.0.0 version
+  helm template capscope ./capscope-0.2.0.tgz --namespace shop
+)
+```
+
+The image name above is the tag inside the archive. Load it onto the nodes or set `image.repository` and `image.tag` to an image available in your registry. The [Helm chart](https://github.com/hacrex/CapScope/tree/v1.0.0/deploy/charts/capscope) expects a password Secret named `<fullname>-auth` with key `password`. ARM64 users can use the native executable or build an image from the tag.
 
 ## Upgrade and rollback
 
@@ -52,15 +64,13 @@ Kubernetes polling can miss intermediate restarts and pods deleted between polls
 Run these commands from a full repository checkout on a disposable Linux AMD64 host. Use the Go version in `go.mod`, Git history including the v0.6 tag, Python 3 with SQLite FTS5, GNU coreutils, Bash, Docker Buildx and Helm. The packaging script reads committed files at HEAD. It refuses an existing output directory.
 
 ```bash
-bash scripts/build-preview.sh ./preview
-bash scripts/check-upgrade.sh ./preview/capscope-linux-amd64
+bash scripts/build-preview.sh ./bundle --release
+bash scripts/check-upgrade.sh ./bundle/capscope-linux-amd64
 bash scripts/bench.sh
 ```
 
 The upgrade test compiles the v0.6 seed tool and server from commit `427230c25197fef3a74613ad9d412c88fb9f73d9`. A temporary empty engine endpoint keeps it off the real Docker socket. The test verifies a cold backup, migration, restart, a new write and a restore with the historical server.
 
-The benchmark output in the CI archive covers three runs per SQLite workload. The insert benchmarks use 1,000-row batches. OTLP measurements include storage of decoded context. Search requests return the latest 50 matches from 20,000 rows. Recorder requests return 200 events for one replica out of 2,000 total events. The fan-out check counts in-process deliveries to 500 subscribers. Runner load affects timing. These measurements do not predict end-to-end network throughput.
+The attached `benchmarks.txt` covers three runs per SQLite workload. The insert benchmarks use 1,000-row batches. OTLP measurements include storage of decoded context. Search requests return the latest 50 matches from 20,000 rows. Recorder requests return 200 events for one replica out of 2,000 total events. The fan-out check counts in-process deliveries to 500 subscribers. Runner load affects timing. These measurements do not predict end-to-end network throughput.
 
-## Before a stable release
-
-Review the cumulative PR and choose one integration path. Merging the cumulative branch includes the earlier stacked commits. Avoid applying those commits twice. Re-run all checks on the final main commit, verify the backup procedure on a representative copy, review compatibility and obtain release approval before tagging or publishing. A preview is tied to its source commit and should never be relabeled as the stable release.
+[Full changelog since v0.6](https://github.com/hacrex/CapScope/compare/v0.6...v1.0.0) · [OTLP setup](https://github.com/hacrex/CapScope/blob/v1.0.0/docs/OTLP.md) · [Report an issue](https://github.com/hacrex/CapScope/issues/new/choose)
