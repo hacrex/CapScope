@@ -1,15 +1,20 @@
-{{- if .Values.rbac.enabled }}
+{{- if and .Values.rbac.enabled (eq .Values.runtime "kubernetes") }}
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: {{ include "capscope.serviceAccountName" . }}
   labels:
     {{- include "capscope.labels" . | nindent 4 }}
 rules:
-  # Docker socket access via mounted socket - no API calls needed
-  # CapScope uses the Docker socket directly, not the Kubernetes API.
-  # These rules are minimal: only needed for future operator features.
   - apiGroups: [""]
-    resources: ["pods", "nodes"]
-    verbs: ["get", "list", "watch"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  {{- if .Values.kubernetes.metrics }}
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get"]
+  {{- end }}
 {{- end }}

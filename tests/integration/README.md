@@ -18,3 +18,9 @@ The test boots the production profile on temporary loopback ports and a fresh na
 The test enables `killed` snapshots explicitly. The default policy omits them. An exit trap removes the uniquely labeled fixtures, Compose project, volume and local test image. Never run this suite against a production daemon.
 
 To include the browser check locally, make `playwright-core@1.56.1` available to Node, export `CAPSCOPE_CHROME_PATH` with the path to a Chrome executable and run the same suite. CI installs this dependency into a temporary directory with npm lifecycle scripts disabled. The dashboard itself uses no browser test dependencies.
+
+## Additional runtimes
+
+The Runtimes workflow uses a separate Linux runner per engine. [Podman](../../docs/PODMAN.md) runs rootless with a private service socket.
+
+Run `bash tests/integration/kubernetes.sh` from the project root with Docker, kind, kubectl, Helm, jq, curl, OpenSSL and Bash on a disposable Linux host. It writes a temporary kubeconfig, builds CapScope locally, starts a uniquely named kind cluster, loads the fixture images and installs the local chart. The script checks namespace permissions, captures a previous execution that ended while CapScope was stopped, restarts CapScope on the same PVC, deletes the workload and verifies that the recording survives. It also checks a real cgroup OOM and repeated application failures. The exit trap deletes only the test cluster and the locally tagged test image.

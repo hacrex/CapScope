@@ -2,6 +2,10 @@
 
 This collector runs in `serve` mode. It reads one namespace through the Kubernetes HTTPS API. It does not use a Docker socket, kubeconfig or cluster-wide role. Use a separate CapScope database for each cluster. Keep the dashboard behind authentication.
 
+## Install from source
+
+Follow the [Helm chart guide](../deploy/charts/capscope/README.md). Chart 0.2.0 selects the Kubernetes collector and uses a namespace Role by default. The standalone Go binary still defaults to Docker. Build the image from this checkout until a release contains the collector.
+
 ## Configuration
 
 - Set `CONTAINER_RUNTIME=kubernetes` and `K8S_NAMESPACE` explicitly. The default is Docker. Set `K8S_LABEL_SELECTOR` to restrict the pod list, for example `app=checkout`. The selector is a collection filter. The service account still has namespace-level access.
