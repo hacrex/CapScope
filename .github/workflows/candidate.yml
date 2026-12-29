@@ -1,0 +1,32 @@
+name: Release checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build Linux candidate
+        run: |
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -tags "sqlite_omit_load_extension fts5" -o "$RUNNER_TEMP/capscope" ./cmd/capscope
+      - name: Migrate from v0.6 and restore the backup with the old server
+        run: bash scripts/check-upgrade.sh "$RUNNER_TEMP/capscope"
+      - name: Benchmark SQLite writes, search, incident history and fan-out
+        run: bash scripts/bench.sh

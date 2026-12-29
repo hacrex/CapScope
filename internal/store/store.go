@@ -31,6 +31,8 @@ type Store struct {
 	normalized  atomic.Bool  // true after NormalizeSchema has removed container/app columns from logs
 }
 
+const addAlertDelivery = `ALTER TABLE alerts ADD COLUMN delivery TEXT NOT NULL DEFAULT '';`
+
 var migrations = []string{
 	`CREATE TABLE logs(
 	   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,7 +134,7 @@ var migrations = []string{
 	// alert history table can show whether each firing actually reached
 	// someone. "sent" = at least one channel succeeded, "failed" = all
 	// attempted channels errored, "" = not yet recorded (older rows).
-	`ALTER TABLE alerts ADD COLUMN delivery TEXT NOT NULL DEFAULT '';`,
+	addAlertDelivery,
 
 	// Deploy markers (V9): a user (or CI) records a release so the charts and
 	// the log timeline can show it, and a crash can be correlated with the
@@ -366,6 +368,24 @@ func migrate(db *sql.DB) error {
 	var v int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
+	}
+	if v < 0 || v > len(migrations) {
+		return fmt.Errorf("unsupported database schema version %d (supported 0 through %d)", v, len(migrations))
+	}
+	// v0.6 used schema 6 for deploys. Later builds inserted alerts.delivery
+	// at that same position. Check the live schema even after a subsequent
+	// upgrade, since those databases may have skipped the column forever.
+	if v >= 6 {
+		var missing bool
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deploys')
+			AND NOT EXISTS(SELECT 1 FROM pragma_table_info('alerts') WHERE name='delivery')`).Scan(&missing); err != nil {
+			return err
+		}
+		if missing {
+			if _, err := db.Exec(addAlertDelivery); err != nil {
+				return fmt.Errorf("repair v0.6 alert history: %w", err)
+			}
+		}
 	}
 	for i := v; i < len(migrations); i++ {
 		if i == 0 {
