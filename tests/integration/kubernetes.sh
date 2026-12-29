@@ -67,12 +67,30 @@ for check in 'get secrets' 'create pods' 'list nodes' 'list pods --all-namespace
     [[ $result == no ]]
 done
 echo "Verified namespaced pod and log permissions, with secrets, writes and cluster access denied"
-base=http://127.0.0.1:17894
 login() {
     stop_forward
-    k port-forward deployment/capscope 17894:8080 >"$tmp/forward" 2>&1 &
+    local pod port
+    pod=$(k get pods -l app.kubernetes.io/name=capscope -o json |
+        jq -er '.items[] | select(.metadata.deletionTimestamp == null and .status.phase == "Running") | .metadata.name')
+    # Track kubectl itself, not the PID of a shell wrapper. Use the new pod
+    # and a kernel-assigned port on every observer restart.
+    : >"$tmp/forward"
+    kubectl --context "kind-$cluster" --namespace "$ns" port-forward --address=127.0.0.1 \
+        "pod/$pod" :8080 >"$tmp/forward" 2>&1 &
     forward=$!
-    curl --retry 20 --retry-delay 1 --retry-connrefused --max-time 4 -fsS "$base/healthz" >/dev/null
+    for ((attempt=0; attempt<100; attempt++)); do
+        port=$(sed -n 's/^Forwarding from 127[.]0[.]0[.]1:\([0-9]*\) .*/\1/p' "$tmp/forward")
+        if [[ -n $port ]] && kill -0 "$forward" 2>/dev/null; then
+            base="http://127.0.0.1:$port"
+            if curl --max-time 3 -fsS "$base/healthz" >/dev/null; then break; fi
+        fi
+        sleep 0.2
+    done
+    if ((attempt == 100)); then
+        cat "$tmp/forward"
+        diagnose "$LINENO"
+        return 1
+    fi
     kill -0 "$forward"
     [[ $(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/api/snapshots") == 401 ]]
     token=$(printf '%s' "$pass" | jq -Rs '{username:"admin",password:.}' |

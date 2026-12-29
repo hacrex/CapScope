@@ -196,9 +196,22 @@ func (m *Manager) podMetric(t *tracker, sample k8s.Sample) {
 	t.pushMetric(point)
 }
 
+// A polling API can return old lines and pod starts forever. Do not
+// reinsert observations already expired by the store's retention rules.
+func (m *Manager) podCutoff(app string, keep time.Duration) time.Time {
+	if d := m.cfg.AppRetention[app]; d > 0 && (keep <= 0 || d < keep) {
+		keep = d
+	}
+	if keep <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(-keep)
+}
+
 func (m *Manager) podEvents(ctx context.Context, x podExecution) {
+	cutoff := m.podCutoff(x.row.App, m.cfg.SnapshotRetention)
 	write := func(when time.Time, action string, exit *int) {
-		if when.IsZero() || (m.cfg.SnapshotRetention > 0 && time.Since(when) > m.cfg.SnapshotRetention) {
+		if when.IsZero() || when.Before(cutoff) {
 			return
 		}
 		event := store.LifecycleEvent{
@@ -238,9 +251,10 @@ func (m *Manager) podLogs(ctx context.Context, client *k8s.Client, x podExecutio
 	if err != nil {
 		return stored, err
 	}
+	cutoff := m.podCutoff(row.App, m.cfg.LogRetention)
 	var fresh []store.LogRow
 	for _, line := range lines {
-		if line.Time.UnixNano() <= latest || line.Time.Before(x.start) {
+		if line.Time.UnixNano() <= latest || line.Time.Before(x.start) || line.Time.Before(cutoff) {
 			continue
 		}
 		text := logproc.Redact(line.Text)

@@ -153,3 +153,16 @@ func TestPodCrashRecovery(t *testing.T) {
 		t.Fatalf("unexpected repeated logs: %d %v", len(rows), err)
 	}
 }
+
+func TestPodRetentionOnReplay(t *testing.T) {
+	m := &Manager{cfg: config.Config{AppRetention: map[string]time.Duration{"k8s/ops/shop": time.Hour}}}
+	old := time.Now().Add(-2 * time.Hour)
+	for _, keep := range []time.Duration{0, 24 * time.Hour} {
+		if !old.Before(m.podCutoff("k8s/ops/shop", keep)) || old.Before(m.podCutoff("k8s/ops/blog", keep)) {
+			t.Errorf("incorrect per-app cutoff for global retention %v", keep)
+		}
+	}
+	if !time.Now().Add(-30 * time.Minute).Before(m.podCutoff("k8s/ops/shop", time.Minute)) {
+		t.Fatal("app retention extended the global window")
+	}
+}

@@ -11,12 +11,12 @@ Want one ordered checklist covering every platform? See **[STEP-BY-STEP.md](STEP
 | Dokploy | [DOKPLOY.md](DOKPLOY.md) | compose service, Swarm single-node caveat |
 | Dokku | [DOKKU.md](DOKKU.md) | `git push` + `storage:mount` overrides |
 | Portainer / plain Docker / others | [OTHERS.md](OTHERS.md) | paste the compose stack |
-| Podman | [OTHERS.md](OTHERS.md#podman) | same image; mount the podman.sock API socket instead of docker.sock |
+| Podman | [Rootless setup](../docs/PODMAN.md) | Set `CONTAINER_RUNTIME=podman` and provide an explicit local `PODMAN_SOCKET` |
+| Kubernetes | [Helm chart](charts/capscope/README.md) | Select a namespace, password Secret and PVC. [Collector guide](../docs/KUBERNETES.md) |
 
-Common to all platforms:
+## Deployment checklist
 
-- Set `AUTH_PASS` (a long random password). Without it the server refuses to start.
-- Persist `/data` on a volume — the SQLite database lives there.
-- Give CapScope Docker API access: mount `/var/run/docker.sock`, or (safer, no socket in CapScope) point `DOCKER_HOST` at a read-only socket proxy from [the production profile](PRODUCTION.md).
-- Never scale to more than one replica; each instance would write the same SQLite file.
-- Kubernetes is not supported: CapScope talks to the Docker Engine API, not the kubelet.
+- With local authentication, provide a unique `AUTH_PASS` for the first admin.
+- Persist `/data` on a volume and run a single CapScope writer per SQLite file.
+- For Docker, prefer the restricted socket proxy in the [production profile](PRODUCTION.md).
+- Use the matching runtime configuration for each engine. Keep engine sockets private and Kubernetes permissions scoped to the workload namespace.
