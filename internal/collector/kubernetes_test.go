@@ -46,9 +46,9 @@ func TestPodCrashRecovery(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/namespaces/ops/pods":
-			fmt.Fprintf(w, `{"items":[%s]}`, pod())
+			_, _ = fmt.Fprintf(w, `{"items":[%s]}`, pod())
 		case "/api/v1/namespaces/ops/pods/shop":
-			fmt.Fprint(w, pod())
+			_, _ = fmt.Fprint(w, pod())
 		case "/api/v1/namespaces/ops/pods/shop/log":
 			q := r.URL.Query()
 			switch {
@@ -56,11 +56,11 @@ func TestPodCrashRecovery(t *testing.T) {
 				http.Error(w, "fixture-canary", http.StatusForbidden)
 			case q.Get("previous") == "true":
 				previousCalls.Add(1)
-				fmt.Fprint(w, "2026-01-02T10:00:04Z ERROR password=fixture-canary\n")
+				_, _ = fmt.Fprint(w, "2026-01-02T10:00:04Z ERROR password=fixture-canary\n")
 			case phase.Load() == 2:
-				fmt.Fprint(w, "2026-01-02T10:00:04Z replacement\n")
+				_, _ = fmt.Fprint(w, "2026-01-02T10:00:04Z replacement\n")
 			default:
-				fmt.Fprint(w, "2026-01-02T10:00:07Z current\n")
+				_, _ = fmt.Fprint(w, "2026-01-02T10:00:07Z current\n")
 			}
 		case "/apis/metrics.k8s.io/v1/namespaces/ops/pods/shop":
 			http.Error(w, "fixture-canary", http.StatusForbidden)

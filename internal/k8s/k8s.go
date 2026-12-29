@@ -112,7 +112,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, limit int64
 	req.Header.Set("Authorization", "Bearer "+value)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Kubernetes API request: %w", err)
+		return nil, fmt.Errorf("request to Kubernetes API: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -209,7 +209,7 @@ func (c *Client) ListPods(ctx context.Context) ([]Pod, error) {
 		}
 		q.Set("continue", page.Metadata.Continue)
 	}
-	return nil, errors.New("Kubernetes pod list exceeded 100 pages")
+	return nil, errors.New("the Kubernetes pod list exceeded 100 pages")
 }
 
 type Line struct {

@@ -55,7 +55,7 @@ var version = "dev"
 // reconnecting with backoff if the link drops.
 func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if cfg.Runtime == "kubernetes" {
-		return errors.New("Kubernetes collection requires serve mode")
+		return errors.New("the Kubernetes collector requires serve mode")
 	}
 	if cfg.AgentHub == "" {
 		return errors.New("agent: AGENT_HUB is required in agent mode")

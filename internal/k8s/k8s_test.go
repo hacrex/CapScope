@@ -66,16 +66,16 @@ func TestTokenRotationPaginationAndRedirect(t *testing.T) {
 		}
 		switch n {
 		case 1:
-			fmt.Fprint(w, `{"metadata":{"continue":"page&two"},"items":[{"metadata":{"namespace":"ops","name":"shop","uid":"a1"}}]}`)
+			_, _ = fmt.Fprint(w, `{"metadata":{"continue":"page&two"},"items":[{"metadata":{"namespace":"ops","name":"shop","uid":"a1"}}]}`)
 		case 2:
 			if q.Get("continue") != "page&two" {
 				t.Error("lost continuation token")
 			}
-			fmt.Fprint(w, `{"items":[] }`)
+			_, _ = fmt.Fprint(w, `{"items":[] }`)
 		case 3:
 			http.Redirect(w, r, "/untrusted", http.StatusFound)
 		case 4:
-			fmt.Fprint(w, `{"items":[{"metadata":{"namespace":"other","name":"api","uid":"a2"}}]}`)
+			_, _ = fmt.Fprint(w, `{"items":[{"metadata":{"namespace":"other","name":"api","uid":"a2"}}]}`)
 		default:
 			t.Error("unexpected additional request")
 		}
@@ -102,9 +102,9 @@ func TestRejectPodReplacement(t *testing.T) {
 			if r.URL.Query().Get("previous") != "true" {
 				t.Error("missing previous flag")
 			}
-			fmt.Fprint(w, "2026-01-01T01:02:03Z replacement log\n")
+			_, _ = fmt.Fprint(w, "2026-01-01T01:02:03Z replacement log\n")
 		case "/api/v1/namespaces/ops/pods/shop":
-			fmt.Fprint(w, `{"metadata":{"namespace":"ops","name":"shop","uid":"new"}}`)
+			_, _ = fmt.Fprint(w, `{"metadata":{"namespace":"ops","name":"shop","uid":"new"}}`)
 		default:
 			t.Error("unexpected URL")
 		}
@@ -121,7 +121,7 @@ func TestPodMetricsVersionAndUnits(t *testing.T) {
 		case "/apis/metrics.k8s.io/v1/namespaces/ops/pods/shop":
 			w.WriteHeader(http.StatusNotFound)
 		case "/apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/shop":
-			fmt.Fprint(w, `{"metadata":{"namespace":"ops","name":"shop"},"timestamp":"2026-01-01T12:13:14Z",
+			_, _ = fmt.Fprint(w, `{"metadata":{"namespace":"ops","name":"shop"},"timestamp":"2026-01-01T12:13:14Z",
 "containers":[{"name":"api","usage":{"cpu":"250m","memory":"32Mi"}},
 {"name":"bad","usage":{"cpu":"err","memory":"1Gi"}}]}`)
 		default:
