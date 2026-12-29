@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ type Config struct {
 	Listen     string
 	DBPath     string
 	DockerHost string
+	Runtime    string
 
 	AuthUser    string
 	AuthPass    string
@@ -181,6 +183,7 @@ func Load() (Config, error) {
 		Listen:                     env("LISTEN", ":8080"),
 		DBPath:                     env("DB_PATH", "/data/capscope.db"),
 		DockerHost:                 env("DOCKER_HOST", "unix:///var/run/docker.sock"),
+		Runtime:                    env("CONTAINER_RUNTIME", "docker"),
 		AuthUser:                   env("AUTH_USER", "admin"),
 		AuthPass:                   os.Getenv("AUTH_PASS"),
 		AllowNoAuth:                envBool("ALLOW_NO_AUTH", false, &errs),
@@ -326,6 +329,21 @@ func Load() (Config, error) {
 	}
 	c.Include = rx("INCLUDE")
 	c.Exclude = rx("EXCLUDE")
+
+	switch c.Runtime {
+	case "docker":
+	case "podman":
+		sock := os.Getenv("PODMAN_SOCKET")
+		if !filepath.IsAbs(sock) || filepath.Clean(sock) != sock || strings.ContainsAny(sock, "?#%") || sock == "/" {
+			errs = append(errs, errors.New("PODMAN_SOCKET must be an absolute local socket path"))
+		}
+		c.DockerHost = "unix://" + sock
+	default:
+		errs = append(errs, errors.New("CONTAINER_RUNTIME must be docker or podman"))
+	}
+	if c.Runtime != "docker" && c.AppBackupEnabled != "" {
+		errs = append(errs, errors.New("application backup requires the Docker runtime"))
+	}
 
 	switch c.AuthProvider {
 	case "local":

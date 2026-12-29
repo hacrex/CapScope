@@ -49,17 +49,17 @@ func Classify(sn store.Snapshot) Report {
 	switch {
 	case sn.OOMKilled:
 		r.Code, r.Confidence = "oom", "observed"
-		r.Conclusion = "Docker recorded an out-of-memory (OOM) kill."
-		r.fact("runtime", "The snapshot has an OOM event or a positive Docker OOM flag.")
+		r.Conclusion = "The runtime recorded an out-of-memory (OOM) kill."
+		r.fact("runtime", "The snapshot has an OOM event or a positive runtime OOM flag.")
 		r.check("memory", "high", "Check the memory budget", "Compare the limit, sampled usage and host memory pressure. Check for a workload spike or sustained growth before changing limits.")
 	case sn.Kind == "unhealthy":
 		r.Code, r.Confidence = "unhealthy", "observed"
-		r.Conclusion = "Docker reported a failed health check while the container was running."
+		r.Conclusion = "The runtime reported a failed health check while the container was running."
 		r.fact("health", "The snapshot was triggered by an unhealthy transition.")
 		r.check("health", "medium", "Inspect the health check", "Review probe output, timing and dependencies while the container is still running.")
 	case sn.Kind == "killed":
 		r.Code, r.Confidence = "signal", "observed"
-		r.Conclusion = fmt.Sprintf("Docker recorded a signal before exit %d. The initiator is unknown.", sn.ExitCode)
+		r.Conclusion = fmt.Sprintf("The runtime recorded a signal before exit %d. The initiator is unknown.", sn.ExitCode)
 		r.fact("runtime", "The collector observed a nonzero signal before the exit.")
 		r.check("ops", "medium", "Check signal timing", "Compare the signal with deploy history, manual stops and the shutdown grace period.")
 	case sn.ExitCode == 0:
@@ -69,7 +69,7 @@ func Classify(sn store.Snapshot) Report {
 	case sn.ExitCode == 137:
 		r.Code, r.Confidence = "exit_137", "unknown"
 		r.Conclusion = "Exit 137 is consistent with SIGKILL. The snapshot does not establish the cause."
-		r.fact("runtime", "No positive Docker OOM flag or explicit signal was captured for this exit.")
+		r.fact("runtime", "No positive runtime OOM flag or explicit signal was captured for this exit.")
 		r.check("ops", "medium", "Confirm what stopped the process", "Check the recorded lifecycle, host OOM messages and shutdown timeouts before changing memory limits.")
 	case sn.ExitCode == 143:
 		r.Code, r.Confidence = "possible_sigterm", "inferred"

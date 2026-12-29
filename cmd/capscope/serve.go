@@ -75,7 +75,7 @@ func serve(log *slog.Logger) error {
 	}
 	defer st.Close()
 
-	dk, err := docker.New(cfg.DockerHost)
+	dk, err := docker.NewForRuntime(cfg.DockerHost, cfg.Runtime)
 	if err != nil {
 		return err
 	}
@@ -131,15 +131,6 @@ func serve(log *slog.Logger) error {
 
 	// P3.3: Update center — opt-in update check.
 	updChecker := update.New(version, "ghcr.io/hacrex/capscope", cfg.UpdateCheckInterval, log)
-
-	// P3.2: Hardening scorecard scanner.
-	hardeningScanner := hardening.New(dk, log)
-
-	// P3.1: Server cleanup scanner.
-	cleanupScanner := cleanup.New(dk, log)
-
-	// P2.1: Safe Edit — container configuration changes with auto-rollback.
-	safeEditEditor := safeedit.New(dk, ab, bk, log)
 
 	// Alerts (A1 to A7): an engine over the store, fed by hot-reloaded rules
 	// and notification channels. Runs independently of Docker connectivity.
@@ -284,10 +275,14 @@ func serve(log *slog.Logger) error {
 		api.WithIncidents(st),
 		api.WithAppBackup(ab),
 		api.WithTotp(cfg.AppBackupEnabled != ""),
-		api.WithCleanup(cleanupScanner),
-		api.WithHardening(hardeningScanner),
 		api.WithUpdateCheck(updChecker),
-		api.WithSafeEdit(safeEditEditor),
+	}
+	if cfg.Runtime == "docker" {
+		opts = append(opts,
+			api.WithCleanup(cleanup.New(dk, log)),
+			api.WithHardening(hardening.New(dk, log)),
+			api.WithSafeEdit(safeedit.New(dk, ab, bk, log)),
+		)
 	}
 	if cfg.AuthProvider != "proxy" {
 		// Sessions persist HMAC-signed next to the DB, so a restart does not
@@ -400,10 +395,10 @@ func serve(log *slog.Logger) error {
 			err := dk.Ping(pctx)
 			cancel()
 			if err == nil {
-				log.Info("docker connected", "host", cfg.DockerHost)
+				log.Info("container engine connected", "runtime", cfg.Runtime, "host", cfg.DockerHost)
 				return
 			}
-			log.Debug("docker not yet reachable", "host", cfg.DockerHost, "err", err)
+			log.Debug("container engine not yet reachable", "host", cfg.DockerHost, "err", err)
 		}
 	}()
 
@@ -417,7 +412,7 @@ func serve(log *slog.Logger) error {
 		defer c()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("capscope started", "listen", cfg.Listen, "db", cfg.DBPath, "docker", cfg.DockerHost)
+	log.Info("capscope started", "listen", cfg.Listen, "db", cfg.DBPath, "runtime", cfg.Runtime)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

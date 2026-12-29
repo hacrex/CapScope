@@ -1,0 +1,29 @@
+name: Runtimes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  podman:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check rootless Podman crash evidence
+        run: |
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          CGO_ENABLED=0 go build -tags "sqlite_omit_load_extension fts5" -o "$RUNNER_TEMP/capscope" ./cmd/capscope
+          bash tests/integration/podman.sh "$RUNNER_TEMP/capscope"

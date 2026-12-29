@@ -19,12 +19,28 @@ import (
 )
 
 type Client struct {
+	podman bool
 	base   string
 	short  *http.Client // bounded calls
 	stream *http.Client // long-lived streams, no overall timeout
 }
 
 func New(host string) (*Client, error) {
+	return NewForRuntime(host, "docker")
+}
+
+// NewForRuntime selects the compatibility API explicitly. A Podman client
+// never falls back to Docker or follows redirects off the selected socket.
+func NewForRuntime(host, runtime string) (*Client, error) {
+	switch runtime {
+	case "docker", "":
+	case "podman":
+		if !strings.HasPrefix(host, "unix:///") {
+			return nil, fmt.Errorf("podman requires a local Unix socket")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported engine %q", runtime)
+	}
 	if host == "" {
 		host = "unix:///var/run/docker.sock"
 	}
@@ -32,7 +48,7 @@ func New(host string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{}
+	c := &Client{podman: runtime == "podman"}
 	var tr *http.Transport
 	switch u.Scheme {
 	case "unix":
@@ -48,8 +64,14 @@ func New(host string) (*Client, error) {
 	default:
 		return nil, fmt.Errorf("unsupported DOCKER_HOST scheme %q", u.Scheme)
 	}
-	c.short = &http.Client{Transport: tr, Timeout: 15 * time.Second}
-	c.stream = &http.Client{Transport: tr}
+	var transport http.RoundTripper = tr
+	var redirect func(*http.Request, []*http.Request) error
+	if c.podman {
+		transport = readOnlyTransport{tr}
+		redirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	c.short = &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: redirect}
+	c.stream = &http.Client{Transport: transport, CheckRedirect: redirect}
 	return c, nil
 }
 
@@ -380,7 +402,7 @@ func (c *Client) Logs(ctx context.Context, id string, tty bool, since time.Time,
 		q.Set("tail", tail)
 	}
 	if !since.IsZero() {
-		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
+		q.Set("since", c.since(since))
 	}
 	resp, err := c.get(ctx, c.stream, "/containers/"+id+"/logs?"+q.Encode())
 	if err != nil {
@@ -610,7 +632,7 @@ type HostConfig struct {
 func (c *Client) Events(ctx context.Context, since time.Time, fn func(Event) error) error {
 	q := url.Values{"filters": {`{"type":["container"]}`}}
 	if !since.IsZero() {
-		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
+		q.Set("since", c.since(since))
 	}
 	resp, err := c.get(ctx, c.stream, "/events?"+q.Encode())
 	if err != nil {
@@ -619,14 +641,20 @@ func (c *Client) Events(ctx context.Context, since time.Time, fn func(Event) err
 	defer resp.Body.Close()
 	dec := json.NewDecoder(resp.Body)
 	for {
-		var ev Event
+		var ev struct {
+			Event
+			HealthStatus string
+		}
 		if err := dec.Decode(&ev); err != nil {
 			if err == io.EOF {
 				return nil
 			}
 			return err
 		}
-		if err := fn(ev); err != nil {
+		if c.podman {
+			normalizePodman(&ev.Event, ev.HealthStatus)
+		}
+		if err := fn(ev.Event); err != nil {
 			return err
 		}
 	}

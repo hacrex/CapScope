@@ -1684,6 +1684,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			"listen":      cfg.Listen,
 			"db_path":     cfg.DBPath,
 			"docker_host": cfg.DockerHost,
+			"runtime":     cfg.Runtime,
 		},
 		"auth": map[string]any{
 			"provider":       cfg.AuthProvider,

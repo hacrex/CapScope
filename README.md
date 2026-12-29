@@ -58,6 +58,10 @@ That is the whole idea behind the name, and the marketing site lives at **[capsc
 
 ## Quick start
 
+### Rootless Podman on Linux
+
+Start the user socket and point the native binary at its absolute path. [Podman setup and limitations](docs/PODMAN.md) covers the integration test and socket permissions.
+
 ### Local Docker
 
 These quick starts bind the dashboard to loopback. They give CapScope access to the Docker daemon, including write operations even with a `:ro` socket mount. For a server, use the [restricted socket proxy and non-root production profile](deploy/PRODUCTION.md).
@@ -112,6 +116,8 @@ For local development, `make test` runs the embedded UI checks, Go vet and race 
 |----------|---------|---------|
 | `LISTEN` | `:8080` | HTTP listen address |
 | `DB_PATH` | `/data/capscope.db` | SQLite file — must be on a persistent volume |
+| `CONTAINER_RUNTIME` | `docker` | Select `docker` or `podman`. The latter requires an explicit Unix socket |
+| `PODMAN_SOCKET` | unset | Absolute path to the local Podman API socket |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix://` socket or `tcp://host:port` (socket proxy) |
 | `AUTH_USER` / `AUTH_PASS` | `admin` / none | Local session login. The first admin requires a unique password |
 | `ALLOW_NO_AUTH` | `false` | Local testing only. Requires an explicit loopback `LISTEN` such as `127.0.0.1:8080` when the password is empty |
