@@ -9,6 +9,7 @@ chart=deploy/charts/capscope
 image="capscope:$cluster"
 fixture=alpine:3.21
 forward=
+metrics=${CAPSCOPE_TEST_METRICS:-0}
 stop_forward() {
     if [[ -n $forward ]]; then
         kill "$forward" 2>/dev/null || true
@@ -27,6 +28,9 @@ k() { kubectl --context "kind-$cluster" --namespace "$ns" "$@"; }
 diagnose() {
     echo "Kubernetes check failed at line $1"
     k get pods,pvc --request-timeout=10s || true
+    if [[ $metrics == 1 ]]; then
+        kubectl --context "kind-$cluster" -n kube-system logs deployment/metrics-server --tail=10 --request-timeout=10s || true
+    fi
     k logs deployment/capscope --tail=20 --request-timeout=10s || true
     k get events --sort-by=.lastTimestamp --request-timeout=10s | tail -12 || true
 }
@@ -46,10 +50,26 @@ if grep -Eq 'kind: (Role|ClusterRole)' "$tmp/docker"; then exit 1; fi
 echo "Verified default and optional Helm profiles"
 kind version
 kind create cluster --name "$cluster" --wait 150s
+if [[ $metrics == 1 ]]; then
+    # Never install this in an existing cluster. Only the disposable kind
+    # node uses a self-signed kubelet serving certificate.
+    version=v0.9.2
+    sha=2c8b89d78dadd8e0b73c8d00a684d5e5e067f622616ef0f6af9b0278638cf504
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 60 \
+        "https://github.com/kubernetes-sigs/metrics-server/releases/download/$version/components.yaml" -o "$tmp/metrics.yaml"
+    echo "$sha  $tmp/metrics.yaml" | sha256sum --check -
+    kubectl --context "kind-$cluster" apply -f "$tmp/metrics.yaml"
+    kubectl --context "kind-$cluster" -n kube-system patch deployment metrics-server --type=json \
+        -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+fi
 docker build -t "$image" .
 docker pull "$fixture"
 docker pull python:3.13-alpine
 kind load docker-image "$image" "$fixture" python:3.13-alpine --name "$cluster"
+if [[ $metrics == 1 ]]; then
+    kubectl --context "kind-$cluster" -n kube-system rollout status deployment/metrics-server --timeout=180s
+    kubectl --context "kind-$cluster" wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=90s
+fi
 k create namespace "$ns"
 pass=$(openssl rand -hex 24)
 printf '%s' "$pass" | k create secret generic capscope-auth --from-file=password=/dev/stdin
@@ -136,7 +156,8 @@ spec:
             exit 42
           fi
           echo "new execution"
-          sleep 600
+          # Keep a measurable signal inside the fixture's 100m CPU limit.
+          while :; do :; done
       resources:
         limits:
           memory: 32Mi
@@ -169,16 +190,42 @@ verify_recording() {
 }
 verify_recording
 echo "Verified previous execution, exit 42, current logs, redaction and pod identity"
-stop_forward
-k rollout restart deployment/capscope
+if [[ $metrics == 1 ]]; then
+    # Upgrade the same PVC and prove the previously denied API is now
+    # accessible only for individual pods within this namespace.
+    api "/api/metrics?app=$app" | jq -e '(.points | length) == 0' >/dev/null
+    stop_forward
+    helm upgrade capscope "$chart" --kube-context "kind-$cluster" --namespace "$ns" \
+        --reuse-values --set kubernetes.metrics=true --wait --timeout 150s
+    k auth can-i get pods.metrics.k8s.io --as="$sa"
+    [[ $(k auth can-i list pods.metrics.k8s.io --as="$sa" 2>/dev/null || true) == no ]]
+    [[ $(kubectl --context "kind-$cluster" -n default auth can-i get pods.metrics.k8s.io --as="$sa" 2>/dev/null || true) == no ]]
+else
+    stop_forward
+    k rollout restart deployment/capscope
+fi
 k rollout status deployment/capscope --timeout=120s
 login
 wait_for "/api/containers" 'any(.containers[]; .name == "capscope-test/restart-fixture/worker")'
 api "/api/snapshots?app=$app" | jq -e '(.snapshots | length) == 1' >/dev/null
 api "/api/logs?app=$app" | jq -e '(.logs | length) == 2' >/dev/null
+if [[ $metrics == 1 ]]; then
+    wait_for "/api/containers" 'any(.containers[]; .name == "capscope-test/restart-fixture/worker" and .mem > 0 and .cpu > 0 and .sample_ts > 0)'
+    cid=$(api "/api/containers" | jq -er '.containers[] | select(.name == "capscope-test/restart-fixture/worker") | .id')
+    [[ $cid == "k8s:$uid:worker:"* ]]
+    history="/api/metrics?app=$app&container=$cid&range=15m"
+    wait_for "$history" '([.points[] | select(.mem > 0 and .cpu > 0)] | length) >= 2'
+    k get --raw "/apis/metrics.k8s.io/v1beta1/namespaces/$ns/pods/restart-fixture" | jq -e '
+        any(.containers[]; .name == "worker" and .usage.cpu != null and .usage.memory != null)' >/dev/null
+    echo "Verified Metrics Server $version, scoped opt-in, live CPU and memory and two history buckets"
+fi
 k delete pod restart-fixture --timeout=60s
 wait_for "/api/containers" '(.containers | length) == 0'
 verify_recording
+if [[ $metrics == 1 ]]; then
+    api "$history" | jq -e '([.points[] | select(.mem > 0 and .cpu > 0)] | length) >= 2' >/dev/null
+    echo "Verified per-execution resource history after pod deletion"
+fi
 echo "Verified no duplicate evidence after restart and recovery from the PVC after pod deletion"
 
 # A bounded allocation under a real memory limit and a separate crash loop.

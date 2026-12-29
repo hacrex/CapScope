@@ -36,4 +36,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the chart and verify pod recovery in a disposable kind cluster
+        env:
+          CAPSCOPE_TEST_METRICS: "1"
         run: bash tests/integration/kubernetes.sh
