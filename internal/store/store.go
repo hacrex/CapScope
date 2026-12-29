@@ -444,6 +444,7 @@ type ContainerRow struct {
 }
 
 type Snapshot struct {
+	Kubernetes     *PodEvidence    `json:"kubernetes,omitempty"`
 	ID             int64           `json:"id"`
 	TS             int64           `json:"ts"`
 	HostID         string          `json:"host_id,omitempty"` // agent host the container ran on (Phase 4.4)
@@ -1724,6 +1725,14 @@ func (s *Store) ListHosts(ctx context.Context) ([]Host, error) {
 func (s *Store) InsertSnapshot(sn Snapshot) (int64, error) {
 	logs, _ := json.Marshal(sn.Logs)
 	metrics, _ := json.Marshal(sn.Metrics)
+	// Reuse the existing snapshot metadata column for a typed pod projection.
+	if sn.Kubernetes != nil {
+		var err error
+		sn.Inspect, err = json.Marshal(sn.Kubernetes)
+		if err != nil {
+			return 0, err
+		}
+	}
 	insp := string(sn.Inspect)
 	if insp == "" {
 		insp = "{}"
@@ -1857,7 +1866,13 @@ func (s *Store) GetSnapshot(ctx context.Context, id int64) (Snapshot, error) {
 	}
 	_ = json.Unmarshal([]byte(logs), &sn.Logs)
 	_ = json.Unmarshal([]byte(metrics), &sn.Metrics)
-	sn.Inspect = json.RawMessage(insp)
+	if strings.HasPrefix(sn.ContainerID, "k8s:") {
+		if err := json.Unmarshal([]byte(insp), &sn.Kubernetes); err != nil {
+			return sn, err
+		}
+	} else {
+		sn.Inspect = json.RawMessage(insp)
+	}
 	return sn, nil
 }
 

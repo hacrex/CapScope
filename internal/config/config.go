@@ -11,13 +11,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"capscope/internal/k8s"
 )
 
 type Config struct {
-	Listen     string
-	DBPath     string
-	DockerHost string
-	Runtime    string
+	Listen      string
+	DBPath      string
+	DockerHost  string
+	Runtime     string
+	Kube        k8s.Options
+	KubePoll    time.Duration
+	KubeMetrics bool
 
 	AuthUser    string
 	AuthPass    string
@@ -338,8 +343,26 @@ func Load() (Config, error) {
 			errs = append(errs, errors.New("PODMAN_SOCKET must be an absolute local socket path"))
 		}
 		c.DockerHost = "unix://" + sock
+	case "kubernetes":
+		const account = "/var/run/secrets/kubernetes.io/serviceaccount/"
+		c.DockerHost = ""
+		c.Kube = k8s.Options{
+			Endpoint:  env("K8S_API_URL", "https://kubernetes.default.svc"),
+			Namespace: os.Getenv("K8S_NAMESPACE"),
+			Selector:  os.Getenv("K8S_LABEL_SELECTOR"),
+			TokenFile: env("K8S_TOKEN_FILE", account+"token"),
+			CAFile:    env("K8S_CA_FILE", account+"ca.crt"),
+		}
+		c.KubePoll = dur("K8S_POLL_INTERVAL", "10s")
+		c.KubeMetrics = envBool("K8S_METRICS", false, &errs)
+		if c.KubePoll < 2*time.Second || c.KubePoll > 5*time.Minute {
+			errs = append(errs, errors.New("K8S_POLL_INTERVAL must be between 2s and 5m"))
+		}
+		if err := c.Kube.Validate(); err != nil {
+			errs = append(errs, err)
+		}
 	default:
-		errs = append(errs, errors.New("CONTAINER_RUNTIME must be docker or podman"))
+		errs = append(errs, errors.New("CONTAINER_RUNTIME must be docker, podman or kubernetes"))
 	}
 	if c.Runtime != "docker" && c.AppBackupEnabled != "" {
 		errs = append(errs, errors.New("application backup requires the Docker runtime"))

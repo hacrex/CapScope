@@ -28,3 +28,22 @@ func TestRuntimeSelection(t *testing.T) {
 		t.Fatal("unsupported engine fell back to Docker")
 	}
 }
+
+func TestKubernetesConfiguration(t *testing.T) {
+	t.Setenv("AUTH_PASS", "test-only")
+	t.Setenv("CONTAINER_RUNTIME", "kubernetes")
+	t.Setenv("DOCKER_HOST", "unix:///unused")
+	t.Setenv("K8S_NAMESPACE", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("namespace was optional")
+	}
+	t.Setenv("K8S_NAMESPACE", "ops")
+	c, err := Load()
+	if err != nil || c.DockerHost != "" || c.KubeMetrics || c.Kube.Namespace != "ops" {
+		t.Fatalf("unexpected Kubernetes settings: %v", err)
+	}
+	t.Setenv("K8S_POLL_INTERVAL", "100ms")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted excessive polling rate")
+	}
+}

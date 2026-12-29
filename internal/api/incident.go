@@ -174,6 +174,8 @@ func init() {
 			st := "out"
 			if l.Stream == "e" {
 				st = "err"
+			} else if l.Stream == "combined" {
+				st = "combined"
 			}
 			return fmt.Sprintf("%s %s %s\n", time.UnixMilli(l.TSMs).UTC().Format("15:04:05.000"), st, l.Line)
 		},

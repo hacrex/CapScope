@@ -1565,7 +1565,9 @@ var font5x5 = map[rune]uint32{
 
 // streamName maps a stream code to a display name.
 func streamName(s string) string {
-
+	if s == "combined" {
+		return "combined"
+	}
 	if s == "e" {
 		return "stderr"
 	}
@@ -2322,6 +2324,8 @@ func SnapshotMarkdown(sn store.Snapshot) string {
 		st := "out"
 		if l.Stream == "e" {
 			st = "err"
+		} else if l.Stream == "combined" {
+			st = "combined"
 		}
 		fmt.Fprintf(&b, "%s %s %s\n", time.UnixMilli(l.TSMs).UTC().Format("15:04:05.000"), st, l.Line)
 	}
@@ -2429,6 +2433,8 @@ func logLines(logs []store.LogRow) []string {
 		st := "out"
 		if l.Stream == "e" {
 			st = "err"
+		} else if l.Stream == "combined" {
+			st = "combined"
 		}
 		lines = append(lines, fmt.Sprintf("%s %s %s",
 			time.UnixMilli(l.TSMs).UTC().Format("15:04:05.000"), st, l.Line))

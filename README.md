@@ -58,6 +58,10 @@ That is the whole idea behind the name, and the marketing site lives at **[capsc
 
 ## Quick start
 
+### Kubernetes
+
+Set `CONTAINER_RUNTIME=kubernetes` and select one `K8S_NAMESPACE`. CapScope reads current and previous container logs, init failures, restart counts and termination evidence using a service account. CPU and memory readings are optional. See the [Kubernetes guide](docs/KUBERNETES.md) for permissions, setup and polling limits.
+
 ### Rootless Podman on Linux
 
 Start the user socket and point the native binary at its absolute path. [Podman setup and limitations](docs/PODMAN.md) covers the integration test and socket permissions.
@@ -116,7 +120,11 @@ For local development, `make test` runs the embedded UI checks, Go vet and race 
 |----------|---------|---------|
 | `LISTEN` | `:8080` | HTTP listen address |
 | `DB_PATH` | `/data/capscope.db` | SQLite file — must be on a persistent volume |
-| `CONTAINER_RUNTIME` | `docker` | Select `docker` or `podman`. The latter requires an explicit Unix socket |
+| `CONTAINER_RUNTIME` | `docker` | Select `docker`, `podman` or `kubernetes` |
+| `K8S_NAMESPACE` | unset | Required namespace in Kubernetes mode |
+| `K8S_LABEL_SELECTOR` | unset | Optional pod selector within the namespace |
+| `K8S_POLL_INTERVAL` | `10s` | Delay between completed Kubernetes polls, 2 seconds to 5 minutes |
+| `K8S_METRICS` | `false` | Enable optional pod CPU and memory sampling via the Metrics API |
 | `PODMAN_SOCKET` | unset | Absolute path to the local Podman API socket |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix://` socket or `tcp://host:port` (socket proxy) |
 | `AUTH_USER` / `AUTH_PASS` | `admin` / none | Local session login. The first admin requires a unique password |
@@ -134,7 +142,7 @@ For local development, `make test` runs the embedded UI checks, Go vet and race 
 | `ACCESS_LOG` | `auto` | Access-log parsing: `auto`, `all`, `off` |
 | `ANON_IPS` | `true` | Anonymize client IPs in stored access logs |
 | `GEOIP_DB` | none | Path to a GeoLite2-Country MMDB file; labels parsed access-log rows with a two-letter country code (empty disables GeoIP) |
-| `RECORDER_ENABLED` | `true` | Record local Docker lifecycle events. Disabling collection preserves stored history until retention expires |
+| `RECORDER_ENABLED` | `true` | Record lifecycle evidence from the selected runtime. Disabling recording preserves stored history until retention expires |
 | `SNAPSHOT_KINDS` | `crash,oom,unhealthy` | Which stops create snapshots (`unhealthy` = health-check-failure snapshots, PRD X8) |
 | `SNAPSHOT_LOG_LINES` | `200` | Log lines per crash snapshot |
 | `SNAPSHOT_LOG_RING_MB` | `2` | Per-container in-memory log ring byte budget (MiB) — tune down on memory-constrained hosts |

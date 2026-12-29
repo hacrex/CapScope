@@ -46,3 +46,10 @@ test('an exit with another code remains distinct from the incident', () => {
   assert.equal(rows[0].text,'Exit 0');
   assert.equal(rows[1].incident,true);
 });
+
+test('merged Kubernetes logs keep their stream identity', () => {
+  const rows = timeline({from_ms:0,to_ms:2000,snapshot:{...snapshot,logs:[
+    {ts:990,stream:'combined',line:'previous execution'}
+  ]}});
+  assert.equal(rows[0].label,'combined');
+});

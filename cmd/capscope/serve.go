@@ -20,19 +20,20 @@ import (
 	"capscope/internal/appbackup"
 	"capscope/internal/auth"
 	"capscope/internal/backup"
+	"capscope/internal/cleanup"
 	"capscope/internal/collector"
 	"capscope/internal/config"
 	"capscope/internal/docker"
 	"capscope/internal/forward"
+	"capscope/internal/hardening"
 	"capscope/internal/hub"
 	"capscope/internal/hubagent"
-	"capscope/internal/cleanup"
-	"capscope/internal/hardening"
-	"capscope/internal/safeedit"
+	"capscope/internal/k8s"
 	"capscope/internal/opentelemetry"
 	"capscope/internal/pipeline"
-	"capscope/internal/update"
+	"capscope/internal/safeedit"
 	"capscope/internal/store"
+	"capscope/internal/update"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -75,7 +76,13 @@ func serve(log *slog.Logger) error {
 	}
 	defer st.Close()
 
-	dk, err := docker.NewForRuntime(cfg.DockerHost, cfg.Runtime)
+	var dk *docker.Client
+	var kube *k8s.Client
+	if cfg.Runtime == "kubernetes" {
+		kube, err = k8s.New(cfg.Kube)
+	} else {
+		dk, err = docker.NewForRuntime(cfg.DockerHost, cfg.Runtime)
+	}
 	if err != nil {
 		return err
 	}
@@ -182,7 +189,14 @@ func serve(log *slog.Logger) error {
 		}
 	}
 	done := make(chan struct{})
-	go func() { mgr.Run(ctx); close(done) }()
+	go func() {
+		defer close(done)
+		if kube != nil {
+			mgr.RunKubernetes(ctx, kube)
+			return
+		}
+		mgr.Run(ctx)
+	}()
 
 	// Log forwarding (P3): forward collected rows to Loki and/or
 	// Elasticsearch for long-term retention beyond SQLite's size cap.
@@ -253,7 +267,7 @@ func serve(log *slog.Logger) error {
 		}
 	}()
 
-	if cfg.UpdateCheck {
+	if cfg.UpdateCheck && dk != nil {
 		up := alerts.NewUpdater(mgr, func(ctx context.Context, image string) ([]string, error) {
 			ii, err := dk.ImageInspect(ctx, image)
 			if err != nil {
@@ -381,26 +395,25 @@ func serve(log *slog.Logger) error {
 		log.Info("hubagent: agent ingestion enabled", "listen", cfg.AgentHubListen)
 	}
 
-	// Background Docker health: retry ping until Docker is reachable.
-	// The UI shows "connecting" until the first successful ping, then live-tail
-	// and snapshot collection start automatically.
-	go func() {
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			if ctx.Err() != nil {
-				return
+	if dk != nil {
+		go func() {
+			ticker := time.NewTicker(3 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				if ctx.Err() != nil {
+					return
+				}
+				pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err := dk.Ping(pctx)
+				cancel()
+				if err == nil {
+					log.Info("container engine connected", "runtime", cfg.Runtime, "host", cfg.DockerHost)
+					return
+				}
+				log.Debug("container engine not yet reachable", "host", cfg.DockerHost, "err", err)
 			}
-			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := dk.Ping(pctx)
-			cancel()
-			if err == nil {
-				log.Info("container engine connected", "runtime", cfg.Runtime, "host", cfg.DockerHost)
-				return
-			}
-			log.Debug("container engine not yet reachable", "host", cfg.DockerHost, "err", err)
-		}
-	}()
+		}()
+	}
 
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {

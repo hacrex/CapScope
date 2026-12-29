@@ -12,7 +12,7 @@ const CapScopeRecorder = (() => {
     };
     if (s.deploy && s.deploy.ts <= s.ts) add(s.deploy.ts, 'deploy', 'Deploy', s.deploy.version);
     for (const point of s.metrics || []) add(point.ts, 'metric', 'Sample', '', point);
-    for (const line of s.logs || []) add(line.ts, 'log', line.stream === 'e' ? 'stderr' : 'stdout', line.line);
+    for (const line of s.logs || []) add(line.ts, 'log', line.stream === 'combined' ? 'combined' : line.stream === 'e' ? 'stderr' : 'stdout', line.line);
     for (const event of recording.events || []) {
       let label = event.action.replaceAll('_',' ');
       let text = s.container;

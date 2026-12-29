@@ -1,6 +1,6 @@
 # Container Black Box Recorder
 
-The local Docker collector saves lifecycle events to SQLite. Set `RECORDER_ENABLED=false` to stop new event writes. Existing crash snapshots, alerts and historical events remain available. Recording is enabled by default in serve mode. Agent transport and Kubernetes event ingestion are outside this collector.
+The Docker, [Podman](PODMAN.md) and [Kubernetes](KUBERNETES.md) collectors save lifecycle evidence to SQLite. Set `RECORDER_ENABLED=false` to stop new event writes. Existing crash snapshots, alerts and historical events remain available. Recording is enabled by default in serve mode. Kubernetes derives start and exit times from pod status. The journal does not ingest the Kubernetes Events API or agent streams.
 
 CapScope records container creation, start, restart, pause, unpause, stop, kill, OOM, exit, removal and health transitions. Entries contain an app, host, container identity, timestamp and the applicable exit code, signal number or health state. Raw labels, environment values, command arguments and exec actions are excluded. The same container include and exclude settings apply.
 
@@ -23,7 +23,7 @@ Event `ts` is Unix milliseconds. `time_ns` is an exact nanosecond decimal string
 
 `GET /api/snapshots/{id}`, the recording and `GET /api/advice/{id}` return an `explanation` object. Each report contains a conclusion, confidence, supporting facts and suggested checks. The confidence describes the available evidence for the conclusion. It is independent of severity.
 
-- **Observed** means Docker or the collector recorded the event. A signal before death establishes a signal was sent. It does not identify who sent it.
+- **Observed** means the selected runtime or collector recorded the event. A signal before death establishes a signal was sent. It does not identify who sent it.
 - **Inferred** identifies a conventional interpretation of an exit code, such as 139 being consistent with a segmentation fault.
 - **Unknown** leaves the cause open. An isolated exit 137 is insufficient to identify an OOM. An OOM observation is required to recommend a memory investigation as the primary check.
 

@@ -57,6 +57,10 @@ func Classify(sn store.Snapshot) Report {
 		r.Conclusion = "The runtime reported a failed health check while the container was running."
 		r.fact("health", "The snapshot was triggered by an unhealthy transition.")
 		r.check("health", "medium", "Inspect the health check", "Review probe output, timing and dependencies while the container is still running.")
+	case sn.Kubernetes != nil && sn.Kubernetes.Signal > 0:
+		r.Code, r.Confidence = "signal", "observed"
+		r.Conclusion = fmt.Sprintf("Kubernetes reported termination by signal %d. The initiator is unknown.", sn.Kubernetes.Signal)
+		r.check("ops", "medium", "Review pod events", "Compare probe failures, eviction and rollout timing with the termination.")
 	case sn.Kind == "killed":
 		r.Code, r.Confidence = "signal", "observed"
 		r.Conclusion = fmt.Sprintf("The runtime recorded a signal before exit %d. The initiator is unknown.", sn.ExitCode)
@@ -94,6 +98,20 @@ func Classify(sn store.Snapshot) Report {
 // Analyze adds observations without upgrading temporal correlations to causes.
 func Analyze(sn store.Snapshot) Report {
 	r := Classify(sn)
+	if pod := sn.Kubernetes; pod != nil {
+		r.fact("kubernetes", fmt.Sprintf("Pod %s/%s, container %s. Termination reason %s. Restart count %d.",
+			pod.Namespace, pod.Pod, pod.Container, pod.Reason, sn.RestartCount))
+		if pod.BackOff {
+			r.fact("kubernetes", "The container was waiting in CrashLoopBackOff when this termination was observed.")
+			r.check("restart", "high", "Inspect the previous execution", "Compare its final logs with the next startup and check the pod restart policy and probes.")
+		}
+		if pod.Signal > 0 {
+			r.fact("signal", fmt.Sprintf("Kubernetes reported termination signal %d.", pod.Signal))
+		}
+		if !pod.LogsRead {
+			r.fact("logs", "The Kubernetes log tail was unavailable. Any displayed lines were collected earlier.")
+		}
+	}
 	var peak int64
 	for _, p := range sn.Metrics {
 		peak = max(peak, p.Mem)

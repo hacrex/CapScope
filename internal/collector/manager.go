@@ -117,7 +117,7 @@ func NewManager(cfg config.Config, dk *docker.Client, st *store.Store, h *hub.Hu
 	// Host-level metrics (host CPU/mem) are charted beside per-container
 	// metrics in /api/overview. The sampler reads /proc directly and is
 	// independent of Docker; skip it in agent mode where there is no local UI.
-	if st != nil {
+	if st != nil && cfg.Runtime != "kubernetes" {
 		m.host = NewHostSampler()
 	}
 	// GeoIP country labels for access-log rows (C9.7): open the MMDB once and

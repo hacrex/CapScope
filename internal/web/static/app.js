@@ -1915,7 +1915,7 @@ async function openCrash(id){
       report?report.confidence+' · '+report.conclusion:s.summary,
       ...(report?.evidence||[]).map(item=>'- '+item.detail),
       ...(report?.checks||[]).map(item=>'- '+item.action+'. '+item.detail),
-      '','```',...s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='e'?'err':'out'} ${l.line}`),'```',
+      '','```',...s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='combined'?'combined':l.stream==='e'?'err':'out'} ${l.line}`),'```',
       location.origin+location.pathname+'?tab=crashes#crash='+s.id
     ].filter(x=>x!=='').join('\n');
     try{await navigator.clipboard.writeText(md);cm.textContent='Copied ✓';toast('Incident copied as Markdown','ok');setTimeout(()=>cm.textContent='Copy as Markdown',1500);}
@@ -1927,6 +1927,12 @@ async function openCrash(id){
   const sum=document.createElement('div');sum.className='sum';sum.textContent=s.summary;
   const kv=document.createElement('div');kv.className='kv';
   const cells=[['Time',fmtDT(s.ts)],['Container',s.container],['Image',s.image],['Uptime',s.uptime_sec+'s'],['Restart count',s.restart_count],['Memory limit',s.mem_limit?mib(s.mem_limit):'none'],['Docker error',s.error||'none']];
+  if(s.kubernetes){
+    const pod=s.kubernetes;
+    cells.push(['Namespace',pod.namespace],['Pod',pod.pod],['Pod UID',pod.uid],['Container name',pod.container],
+      ['Termination reason',pod.reason],['Log source',pod.logs_read?(pod.previous?'Previous execution':'Current execution'):'Stored lines only']);
+    if(pod.crash_loop_backoff)cells.push(['Waiting state','CrashLoopBackOff']);
+  }
   if(s.die_ts)cells.splice(1,0,['Died at',fmtDT(s.die_ts)]);
   if(s.restarts_window>=2)cells.push(['Deaths in window',String(s.restarts_window)]);
   if(s.deploy){
@@ -1941,7 +1947,7 @@ async function openCrash(id){
   const chart=document.createElement('div');chart.className='card';chart.innerHTML='<h3>Captured memory samples</h3><canvas id="cs"></canvas>';
   const lh=document.createElement('h3');lh.textContent=`Last ${s.logs.length} log lines`;lh.style.color='var(--muted)';
   const pre=document.createElement('pre');pre.className='logbox';
-  pre.textContent=s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='e'?'err':'out'} ${l.line}`).join('\n');
+  pre.textContent=s.logs.map(l=>`${fmtTime(l.ts)} ${l.stream==='combined'?'combined':l.stream==='e'?'err':'out'} ${l.line}`).join('\n');
   card.append(ibar,h);
   if(report)card.append(CapScopeRecorder.assessment(report));
   else card.append(sum);
