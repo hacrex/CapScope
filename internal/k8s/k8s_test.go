@@ -134,3 +134,38 @@ func TestPodMetricsVersionAndUnits(t *testing.T) {
 		t.Fatalf("samples %+v, error %v", metrics, err)
 	}
 }
+
+func TestBackOffEvents(t *testing.T) {
+	p := Pod{Metadata: Metadata{Name: "shop", Namespace: "ops", UID: "a1"}}
+	p.Status.ContainerStatuses = []Container{{Name: "worker"}, {Name: "sidecar"}}
+	p.Status.InitContainerStatuses = []Container{{Name: "init"}}
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/api/v1/namespaces/ops/events" ||
+			q.Get("fieldSelector") != "involvedObject.kind=Pod,involvedObject.uid=a1,reason=BackOff,type=Warning" ||
+			q.Get("limit") != "100" {
+			t.Errorf("unexpected event request %s", r.URL)
+		}
+		_, _ = fmt.Fprint(w, `{"items":[
+{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container worker in pod shop",
+"involvedObject":{"kind":"Pod","uid":"a1","namespace":"ops","name":"shop","fieldPath":"spec.containers{worker}"},
+"eventTime":"2026-01-02T10:00:05Z","series":{"lastObservedTime":"2026-01-02T10:00:07Z"}},
+{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container init in pod shop",
+"involvedObject":{"kind":"Pod","uid":"a1","namespace":"ops","name":"shop","fieldPath":"spec.initContainers{init}"},
+"lastTimestamp":"2026-01-02T10:00:02Z"},
+{"type":"Warning","reason":"BackOff","message":"Back-off pulling image for sidecar",
+"involvedObject":{"kind":"Pod","uid":"a1","namespace":"ops","name":"shop","fieldPath":"spec.containers{sidecar}"},
+"lastTimestamp":"2026-01-02T10:00:08Z"},
+{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container worker in pod shop",
+"involvedObject":{"kind":"Pod","uid":"a2","namespace":"ops","name":"shop","fieldPath":"spec.containers{worker}"},
+"lastTimestamp":"2026-01-02T10:00:09Z"},
+{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container worker in pod shop",
+"involvedObject":{"kind":"Pod","uid":"a1","namespace":"ops","name":"shop","fieldPath":"spec.containers{sidecar}"},
+"lastTimestamp":"2026-01-02T10:00:11Z"}]}`)
+	})
+	got, err := c.BackOffs(t.Context(), p)
+	if err != nil || len(got) != 2 || got["worker"].Format(time.RFC3339) != "2026-01-02T10:00:07Z" ||
+		got["init"].Format(time.RFC3339) != "2026-01-02T10:00:02Z" {
+		t.Fatalf("incorrect restart evidence: %v %v", got, err)
+	}
+}

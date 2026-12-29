@@ -1,6 +1,6 @@
 # Container Black Box Recorder
 
-The Docker, [Podman](PODMAN.md) and [Kubernetes](KUBERNETES.md) collectors save lifecycle evidence to SQLite. Set `RECORDER_ENABLED=false` to stop new event writes. Existing crash snapshots, alerts and historical events remain available. Recording is enabled by default in serve mode. Kubernetes derives start and exit times from pod status. The journal does not ingest the Kubernetes Events API or agent streams.
+The Docker, [Podman](PODMAN.md) and [Kubernetes](KUBERNETES.md) collectors save lifecycle evidence to SQLite. Set `RECORDER_ENABLED=false` to stop new event writes. Existing crash snapshots, alerts and historical events remain available. Recording is enabled by default in serve mode. Kubernetes derives start and exit times from pod status. Optional Kubernetes restart warnings can annotate a crash snapshot. Raw Events and agent streams are excluded from the journal.
 
 CapScope records container creation, start, restart, pause, unpause, stop, kill, OOM, exit, removal and health transitions. Entries contain an app, host, container identity, timestamp and the applicable exit code, signal number or health state. Raw labels, environment values, command arguments and exec actions are excluded. The same container include and exclude settings apply.
 

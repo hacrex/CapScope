@@ -8,15 +8,16 @@ import (
 // PodEvidence is the only Kubernetes metadata stored with a snapshot.
 // It deliberately excludes API objects, env, arbitrary messages and labels.
 type PodEvidence struct {
-	Namespace string `json:"namespace"`
-	Pod       string `json:"pod"`
-	UID       string `json:"uid"`
-	Container string `json:"container"`
-	Reason    string `json:"reason"`
-	Signal    int    `json:"signal,omitempty"`
-	Previous  bool   `json:"previous"`
-	BackOff   bool   `json:"crash_loop_backoff"`
-	LogsRead  bool   `json:"logs_read"`
+	Namespace     string `json:"namespace"`
+	Pod           string `json:"pod"`
+	UID           string `json:"uid"`
+	Container     string `json:"container"`
+	Reason        string `json:"reason"`
+	Signal        int    `json:"signal,omitempty"`
+	Previous      bool   `json:"previous"`
+	BackOff       bool   `json:"crash_loop_backoff"`
+	BackOffSource string `json:"backoff_source,omitempty"`
+	LogsRead      bool   `json:"logs_read"`
 }
 
 // PodLogTail uses an exact execution ID. The public log search also accepts
@@ -53,11 +54,11 @@ func (s *Store) CountPodDeaths(ctx context.Context, host, prefix string, from, t
 
 // MarkPodBackOff records the transition if the kubelet first returned a
 // termination and only reported CrashLoopBackOff on a later poll.
-func (s *Store) MarkPodBackOff(ctx context.Context, host, id string, dieMS int64, restarts int) error {
+func (s *Store) MarkPodBackOff(ctx context.Context, host, id string, dieMS int64, restarts int, source string) error {
 	_, err := s.w.ExecContext(ctx, `UPDATE snapshots SET
-		inspect_json=json_set(inspect_json,'$.crash_loop_backoff',json('true')),
+		inspect_json=json_set(inspect_json,'$.crash_loop_backoff',json('true'),'$.backoff_source',?),
 		restart_count=max(restart_count,?)
 		WHERE host_id=? AND container_id=? AND die_ts=?
-		AND json_extract(inspect_json,'$.crash_loop_backoff')=0`, restarts, host, id, dieMS)
+		AND json_extract(inspect_json,'$.crash_loop_backoff')=0`, source, restarts, host, id, dieMS)
 	return err
 }

@@ -12,6 +12,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  {{- if .Values.kubernetes.backoffEvents }}
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  {{- end }}
   {{- if .Values.kubernetes.metrics }}
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods"]

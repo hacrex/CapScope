@@ -23,6 +23,7 @@ type Config struct {
 	Kube        k8s.Options
 	KubePoll    time.Duration
 	KubeMetrics bool
+	KubeBackOff bool
 
 	AuthUser    string
 	AuthPass    string
@@ -355,6 +356,7 @@ func Load() (Config, error) {
 		}
 		c.KubePoll = dur("K8S_POLL_INTERVAL", "10s")
 		c.KubeMetrics = envBool("K8S_METRICS", false, &errs)
+		c.KubeBackOff = envBool("K8S_BACKOFF_EVENTS", false, &errs)
 		if c.KubePoll < 2*time.Second || c.KubePoll > 5*time.Minute {
 			errs = append(errs, errors.New("K8S_POLL_INTERVAL must be between 2s and 5m"))
 		}

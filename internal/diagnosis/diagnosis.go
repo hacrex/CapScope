@@ -102,7 +102,11 @@ func Analyze(sn store.Snapshot) Report {
 		r.fact("kubernetes", fmt.Sprintf("Pod %s/%s, container %s. Termination reason %s. Restart count %d.",
 			pod.Namespace, pod.Pod, pod.Container, pod.Reason, sn.RestartCount))
 		if pod.BackOff {
-			r.fact("kubernetes", "The container was waiting in CrashLoopBackOff when this termination was observed.")
+			if pod.BackOffSource == "event" {
+				r.fact("kubernetes", "Kubernetes emitted a BackOff warning for failed container restarts (CrashLoopBackOff).")
+			} else {
+				r.fact("kubernetes", "Kubernetes reported CrashLoopBackOff in the container waiting state.")
+			}
 			r.check("restart", "high", "Inspect the previous execution", "Compare its final logs with the next startup and check the pod restart policy and probes.")
 		}
 		if pod.Signal > 0 {

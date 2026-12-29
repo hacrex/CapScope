@@ -1931,7 +1931,7 @@ async function openCrash(id){
     const pod=s.kubernetes;
     cells.push(['Namespace',pod.namespace],['Pod',pod.pod],['Pod UID',pod.uid],['Container name',pod.container],
       ['Termination reason',pod.reason],['Log source',pod.logs_read?(pod.previous?'Previous execution':'Current execution'):'Stored lines only']);
-    if(pod.crash_loop_backoff)cells.push(['Waiting state','CrashLoopBackOff']);
+    if(pod.crash_loop_backoff)cells.push(['Restart evidence',pod.backoff_source==='event'?'Kubernetes BackOff warning':'CrashLoopBackOff waiting state']);
   }
   if(s.die_ts)cells.splice(1,0,['Died at',fmtDT(s.die_ts)]);
   if(s.restarts_window>=2)cells.push(['Deaths in window',String(s.restarts_window)]);

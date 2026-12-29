@@ -39,6 +39,7 @@ type podExecution struct {
 	start    time.Time
 	end      *k8s.Termination
 	previous bool
+	backoff  string
 }
 
 func execution(p k8s.Pod, c k8s.Container, previous bool, host string) (podExecution, bool) {
@@ -97,6 +98,7 @@ func (m *Manager) syncKubernetes(ctx context.Context, client *k8s.Client) error 
 	live := make(map[string]*tracker)
 	for _, p := range pods {
 		var samples map[string]k8s.Sample
+		var warnings map[string]time.Time
 		for _, ctr := range p.Containers() {
 			for _, previous := range []bool{true, false} {
 				if ctx.Err() != nil {
@@ -105,6 +107,23 @@ func (m *Manager) syncKubernetes(ctx context.Context, client *k8s.Client) error 
 				x, ok := execution(p, ctr, previous, m.hostID)
 				if !ok || m.excluded(x.row.Name, x.row.App) {
 					continue
+				}
+				if x.end != nil && *x.end.ExitCode != 0 && (!previous || ctr.State.Terminated == nil) {
+					if ctr.State.Waiting != nil && ctr.State.Waiting.Reason == "CrashLoopBackOff" {
+						x.backoff = "waiting"
+					} else if m.cfg.KubeBackOff {
+						if warnings == nil {
+							warnings, err = client.BackOffs(ctx, p)
+							if err != nil {
+								m.log.Warn("pod backoff events unavailable", "pod", p.Metadata.Name, "err", err)
+								warnings = map[string]time.Time{}
+							}
+						}
+						at := warnings[ctr.Name]
+						if !at.Before(x.end.FinishedAt) && (ctr.State.Running == nil || !at.After(ctr.State.Running.StartedAt)) {
+							x.backoff = "event"
+						}
+					}
 				}
 				if x.end == nil && samples == nil && m.cfg.KubeMetrics && m.cfg.StatsInterval > 0 {
 					samples, err = client.Metrics(ctx, p)
@@ -140,8 +159,8 @@ func (m *Manager) collectExecution(ctx context.Context, client *k8s.Client, x po
 			return nil
 		}
 		if seen, err := m.st.SnapshotExists(ctx, row.ID, row.HostID, finish.UnixMilli()); err != nil || seen {
-			if seen && x.previous && x.ctr.State.Waiting != nil && x.ctr.State.Waiting.Reason == "CrashLoopBackOff" {
-				return m.st.MarkPodBackOff(ctx, row.HostID, row.ID, finish.UnixMilli(), x.ctr.RestartCount)
+			if seen && x.backoff != "" {
+				return m.st.MarkPodBackOff(ctx, row.HostID, row.ID, finish.UnixMilli(), x.ctr.RestartCount, x.backoff)
 			}
 			return err
 		}
@@ -309,7 +328,7 @@ func (m *Manager) podSnapshot(ctx context.Context, x podExecution, t *tracker, l
 		Kubernetes: &store.PodEvidence{
 			Namespace: p.Namespace, Pod: p.Name, UID: p.UID, Container: x.ctr.Name,
 			Reason: reason, Previous: x.previous, LogsRead: read, Signal: end.Signal,
-			BackOff: x.ctr.State.Waiting != nil && x.ctr.State.Waiting.Reason == "CrashLoopBackOff",
+			BackOff: x.backoff != "", BackOffSource: x.backoff,
 		},
 	}
 	if !x.start.IsZero() && end.FinishedAt.After(x.start) {

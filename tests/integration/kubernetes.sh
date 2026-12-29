@@ -33,7 +33,7 @@ diagnose() {
 trap 'diagnose "$LINENO"' ERR
 helm lint "$chart"
 helm template capscope "$chart" --namespace "$ns" >"$tmp/render"
-if grep -Eq 'hostPath:|docker.sock|kind: ClusterRole|metrics.k8s.io' "$tmp/render"; then
+if grep -Eq 'hostPath:|docker.sock|kind: ClusterRole|metrics.k8s.io|resources: \["events"\]' "$tmp/render"; then
     echo "Unexpected default permissions or host mount"
     exit 1
 fi
@@ -56,10 +56,11 @@ printf '%s' "$pass" | k create secret generic capscope-auth --from-file=password
 helm install capscope "$chart" --kube-context "kind-$cluster" --namespace "$ns" \
     --set image.repository=capscope --set-string image.tag="$cluster" --set image.pullPolicy=Never \
     --set-string kubernetes.labelSelector='capscope-test=yes' --set-string kubernetes.pollInterval=2s \
-    --set persistence.size=256Mi --wait --timeout 150s
+    --set kubernetes.backoffEvents=true --set persistence.size=256Mi --wait --timeout 150s
 sa="system:serviceaccount:$ns:capscope"
 k auth can-i get pods --subresource=log --as="$sa"
 k auth can-i list pods --as="$sa"
+k auth can-i list events --as="$sa"
 for check in 'get secrets' 'create pods' 'list nodes' 'list pods --all-namespaces' 'get pods.metrics.k8s.io'; do
     # A denial is mandatory. A discovery or transport error cannot count as a pass.
     read -r -a args <<< "$check"
@@ -246,9 +247,14 @@ backoff_seen() {
     done
     return 1
 }
-for ((i=0; i<40; i++)); do
+for ((i=0; i<90; i++)); do
     if backoff_seen; then break; fi
     sleep 1
 done
-backoff_seen
+if ! backoff_seen; then
+    k get pod backoff-fixture -o json | jq '.status.containerStatuses[] | {restartCount,state,lastState}'
+    k get events --field-selector reason=BackOff -o json | jq '.items[] | {reason,lastTimestamp,eventTime,series,involvedObject}'
+    diagnose "$LINENO"
+    exit 1
+fi
 echo "Verified repeated exits and observed CrashLoopBackOff evidence"

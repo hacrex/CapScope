@@ -39,8 +39,12 @@ func TestKubernetesConfiguration(t *testing.T) {
 	}
 	t.Setenv("K8S_NAMESPACE", "ops")
 	c, err := Load()
-	if err != nil || c.DockerHost != "" || c.KubeMetrics || c.Kube.Namespace != "ops" {
+	if err != nil || c.DockerHost != "" || c.KubeMetrics || c.KubeBackOff || c.Kube.Namespace != "ops" {
 		t.Fatalf("unexpected Kubernetes settings: %v", err)
+	}
+	t.Setenv("K8S_BACKOFF_EVENTS", "true")
+	if c, err := Load(); err != nil || !c.KubeBackOff {
+		t.Fatalf("could not opt into restart warnings: %v", err)
 	}
 	t.Setenv("K8S_POLL_INTERVAL", "100ms")
 	if _, err := Load(); err == nil {

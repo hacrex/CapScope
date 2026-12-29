@@ -138,7 +138,8 @@ func TestPodCrashRecovery(t *testing.T) {
 				t.Fatal("missing logs suppressed or corrupted the init failure")
 			}
 		default:
-			if !sn.Kubernetes.BackOff || !sn.Kubernetes.Previous || sn.RestartCount != 1 || report.Code != "oom" ||
+			if !sn.Kubernetes.BackOff || sn.Kubernetes.BackOffSource != "waiting" || !sn.Kubernetes.Previous ||
+				sn.RestartCount != 1 || report.Code != "oom" ||
 				len(sn.Logs) != 1 || sn.Logs[0].Line != "ERROR password=[REDACTED]" || sn.Logs[0].Stream != "combined" {
 				t.Fatalf("incorrect previous state: %+v", sn)
 			}

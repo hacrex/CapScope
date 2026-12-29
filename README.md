@@ -124,6 +124,7 @@ For local development, `make test` runs the embedded UI checks, Go vet and race 
 | `K8S_NAMESPACE` | unset | Required namespace in Kubernetes mode |
 | `K8S_LABEL_SELECTOR` | unset | Optional pod selector within the namespace |
 | `K8S_POLL_INTERVAL` | `10s` | Delay between completed Kubernetes polls, 2 seconds to 5 minutes |
+| `K8S_BACKOFF_EVENTS` | `false` | Match restart warnings for failed containers. Requires list access to Events in the selected namespace |
 | `K8S_METRICS` | `false` | Enable optional pod CPU and memory sampling via the Metrics API |
 | `PODMAN_SOCKET` | unset | Absolute path to the local Podman API socket |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix://` socket or `tcp://host:port` (socket proxy) |

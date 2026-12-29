@@ -62,6 +62,8 @@ spec:
               value: {{ .Values.kubernetes.pollInterval | quote }}
             - name: K8S_LABEL_SELECTOR
               value: {{ .Values.kubernetes.labelSelector | quote }}
+            - name: K8S_BACKOFF_EVENTS
+              value: {{ .Values.kubernetes.backoffEvents | quote }}
             - name: K8S_METRICS
               value: {{ .Values.kubernetes.metrics | quote }}
             {{- else }}

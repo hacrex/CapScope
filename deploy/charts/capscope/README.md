@@ -30,13 +30,14 @@ Sign in at [localhost](http://127.0.0.1:8080) as `admin`. The Secret seeds the f
 | `existingSecret` | `<fullname>-auth` | Required key `password` for local auth |
 | `kubernetes.labelSelector` | `app.kubernetes.io/name!=capscope` | Skip the observer itself. Set an application selector to narrow collection |
 | `kubernetes.pollInterval` | `10s` | Delay between completed pod list cycles |
+| `kubernetes.backoffEvents` | `false` | Grant `list` on namespace Events and check for restart warnings on failed containers |
 | `kubernetes.metrics` | `false` | Add permission for pod resource readings and enable CPU and memory collection |
 | `rbac.enabled` | `true` | Set false only if you provide the same namespaced Role and binding |
 | `rbac.serviceAccount.name` | Release full name | Dedicated service account created by the chart |
 | `persistence.enabled` | `true` | Use a 5 GiB ReadWriteOnce PVC. If false, data resides in a temporary emptyDir |
 | `service.type` | `ClusterIP` | Exposes the authenticated dashboard on port 8080 within the cluster |
 
-The Role grants `get` and `list` on pods and `get` on pod logs. A label selector does not restrict service-account privileges within that namespace. The container runs as a non-root user with a read-only root filesystem. A Recreate deployment keeps a single SQLite writer during upgrades.
+By default the Role grants `get` and `list` on pods and `get` on pod logs. A label selector does not restrict service-account privileges within that namespace. The container runs as a non-root user with a read-only root filesystem. A Recreate deployment keeps a single SQLite writer during upgrades.
 
 ## Upgrade from chart 0.1
 
