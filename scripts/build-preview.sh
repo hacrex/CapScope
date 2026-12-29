@@ -29,8 +29,12 @@ git archive "$sha" .dockerignore Dockerfile go.mod go.sum cmd internal deploy/ch
     helm package "$chart" --version "$chart_version" --app-version "$version" --destination "$tmp/files"
     helm template capscope "$tmp/files/capscope-$chart_version.tgz" > "$tmp/rendered.yaml"
     grep -Fq "image: \"$image\"" "$tmp/rendered.yaml"
-    docker buildx build --platform linux/amd64 --build-arg "VERSION=$version" --tag "$image" \
-        --output "type=docker,dest=$tmp/image.tar" .
+    # A stock Docker builder cannot export an archive to a file. Give this
+    # run a dedicated builder without changing the user's selected builder.
+    builder=$(docker buildx create --driver docker-container)
+    trap 'docker buildx rm "$builder" >/dev/null || true' EXIT
+    docker buildx build --builder "$builder" --platform linux/amd64 --provenance=false \
+        --build-arg "VERSION=$version" --tag "$image" --output "type=docker,dest=$tmp/image.tar" .
     gzip -n -1 < "$tmp/image.tar" > "$tmp/files/capscope-linux-amd64.docker.tar.gz"
     cp LICENSE docs/RELEASE.md "$tmp/files/"
     printf '%s\n' "$version" > "$tmp/files/VERSION"
