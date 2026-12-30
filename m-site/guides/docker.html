@@ -116,39 +116,44 @@
         </div>
 
         <h1>Docker Compose guide</h1>
-        <p class="doc-lead">The shortest path to a working CapScope: one compose service, one named volume, one password. This guide covers the published image and a plain <code>docker run</code>, then hardens the setup with a read-only socket proxy and shows how to size the database.</p>
+        <p class="doc-lead">The shortest path to a working CapScope: one compose service, one named volume, one password. This guide covers the local v1.0.0 image and a plain <code>docker run</code>, then hardens the setup with a read-only socket proxy and shows how to size the database.</p>
 
         <h2 id="prereq">Prerequisites</h2>
         <ul>
           <li>A Docker host — any machine with the Docker Engine and its socket available.</li>
-          <li>A long random password for Basic auth: <code>openssl rand -base64 24</code>.</li>
+          <li>A long random password for local authentication: <code>openssl rand -base64 24</code>.</li>
           <li>Outbound internet on the host if you build from source (the first build downloads Go modules).</li>
           <li>A TLS-terminating reverse proxy in production — CapScope listens on <code>8080</code> with plain HTTP.</li>
         </ul>
 
         <div class="callout danger">
           <i data-lucide="shield-alert"></i>
-          <div><b>Docker socket access is root equivalent.</b> Mounting <code>/var/run/docker.sock</code> gives the container full control of the host. Use Basic auth, HTTPS, and preferably the read-only socket proxy below in production.</div>
+          <div><b>Docker socket access is root equivalent.</b> Mounting <code>/var/run/docker.sock</code> gives the container full control of the host. Use authentication, HTTPS, and preferably the read-only socket proxy below in production.</div>
         </div>
 
         <h2 id="run">Quick start with <code>docker run</code></h2>
+        <p>For a new installation, download <code>capscope-linux-amd64.docker.tar.gz</code> and <code>SHA256SUMS</code> from the <a href="https://github.com/hacrex/CapScope/releases/tag/v1.0.0">v1.0.0 release</a>. <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RELEASE.md#docker-and-kubernetes">Verify and load the archive</a> on Linux AMD64, or build the image from the v1.0.0 tag. Use a unique password for the first admin. For an existing database, rotate it in account settings. The Docker socket grants control of the host even with <code>:ro</code>. See the <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/deploy/PRODUCTION.md">restricted proxy configuration</a> for production.</p>
         <div class="code-block">
           <div class="code-head">
             <span>bash</span>
             <button class="copy-btn" data-copy type="button"><i data-lucide="copy"></i><span data-copy-label>Copy</span></button>
           </div>
-          <pre><code>docker run -d --name capscope \
-  -p 8080:8080 \
-  -e AUTH_USER=admin \
-  -e AUTH_PASS=<span class="c-str">'change-me'</span> \
+          <pre><code>read -rsp 'CapScope admin password: ' AUTH_PASS
+echo
+export AUTH_PASS
+docker run -d --pull=never --name capscope \
+  -p 127.0.0.1:8080:8080 \
+  -e AUTH_USER=admin -e AUTH_PASS \
   -v capscope-data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   --restart unless-stopped \
-  ghcr.io/hacrex/capscope:latest</code></pre>
+  ghcr.io/hacrex/capscope:v1.0.0
+unset AUTH_PASS</code></pre>
         </div>
         <p>Open <code>http://localhost:8080</code> and log in. The named volume <code>capscope-data</code> holds the SQLite database at <code>/data/capscope.db</code> — do not drop it, or history dies with the container.</p>
 
         <h2 id="compose">Docker Compose</h2>
+        <p>Load or build the image as above. Before starting Compose, set <code>CAPSCOPE_AUTH_PASS</code> in the shell to your unique password.</p>
         <div class="code-block">
           <div class="code-head">
             <span>docker-compose.yml</span>
@@ -156,31 +161,35 @@
           </div>
           <pre><code><span class="c-key">services</span>:
   <span class="c-key">capscope</span>:
-    <span class="c-key">image</span>: <span class="c-str">ghcr.io/hacrex/capscope:latest</span>
+    <span class="c-key">image</span>: <span class="c-str">ghcr.io/hacrex/capscope:v1.0.0</span>
+    <span class="c-key">pull_policy</span>: never
     <span class="c-key">ports</span>:
-      - <span class="c-str">"8080:8080"</span>
+      - <span class="c-str">"127.0.0.1:8080:8080"</span>
     <span class="c-key">environment</span>:
       <span class="c-key">AUTH_USER</span>: <span class="c-str">admin</span>
-      <span class="c-key">AUTH_PASS</span>: <span class="c-str">change-me</span>
+      <span class="c-key">AUTH_PASS</span>: <span class="c-str">"${CAPSCOPE_AUTH_PASS:?required}"</span>
       <span class="c-comment"># LOG_RETENTION: 7d</span>
       <span class="c-comment"># MAX_DB_MB: 2048</span>
       <span class="c-comment"># EXCLUDE: '^captain-'</span>
     <span class="c-key">volumes</span>:
       - <span class="c-str">capscope-data:/data</span>
-      - <span class="c-str">/var/run/docker.sock:/var/run/docker.sock</span>
+      - <span class="c-str">/var/run/docker.sock:/var/run/docker.sock:ro</span>
     <span class="c-key">restart</span>: <span class="c-str">unless-stopped</span>
 
 <span class="c-key">volumes</span>:
   <span class="c-key">capscope-data</span>:</code></pre>
         </div>
-        <p><code>AUTH_PASS</code> defaults to <code>change-me</code> — change it before exposing the port. The repo also ships <code>deploy/docker-compose.yml</code>, which builds from source (<code>build: ..</code>) instead of pulling the published image:</p>
+        <p>The repository Compose file builds from source. From a v1.0.0 checkout, use Bash to set <code>CAPSCOPE_AUTH_PASS</code> and start the service on loopback.</p>
         <div class="code-block">
           <div class="code-head">
             <span>bash</span>
             <button class="copy-btn" data-copy type="button"><i data-lucide="copy"></i><span data-copy-label>Copy</span></button>
           </div>
-          <pre><code><span class="c-cmd">cd</span> deploy
-docker compose up -d --build   <span class="c-comment"># then open http://&lt;host&gt;:8080</span></code></pre>
+          <pre><code>read -rsp 'New CapScope password: ' CAPSCOPE_AUTH_PASS
+echo
+export CAPSCOPE_AUTH_PASS
+docker compose config --quiet &amp;&amp; docker compose up -d --build
+unset CAPSCOPE_AUTH_PASS</code></pre>
         </div>
 
         <h2 id="proxy">Harden with a socket proxy</h2>
@@ -234,7 +243,7 @@ docker compose up -d --build   <span class="c-comment"># then open http://&lt;ho
           </div>
           <div class="step">
             <h3>Log in and check the sidebar</h3>
-            <p>Open the UI with Basic auth. The header chip shows a container count above zero, and the sidebar lists your apps within about 10 seconds.</p>
+            <p>Open the UI with local authentication. The header chip shows a container count above zero, and the sidebar lists your apps within about 10 seconds.</p>
           </div>
           <div class="step">
             <h3>Search a known string</h3>
@@ -351,14 +360,14 @@ docker compose up -d --build   <span class="c-comment"># then open http://&lt;ho
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>

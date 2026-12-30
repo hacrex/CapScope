@@ -6,6 +6,7 @@ on:
     paths:
       - 'm-site/**'
       - 'scripts/marketing.cjs'
+      - 'scripts/product-hunt.cjs'
       - '.github/workflows/marketing.yml'
 
 permissions:

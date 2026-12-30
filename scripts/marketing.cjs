@@ -33,25 +33,58 @@ async function capture(browser) {
     await replay.screenshot({path:output(name+'-events'),animations:'disabled'});
   }
   await page.setViewportSize({width:1320,height:770});
-  for (const tab of ['dashboard','access','logs','metrics','crashes']) {
+  for (const tab of ['access','logs','metrics']) {
+    const samples = tab === 'metrics' ? page.waitForResponse(r=>r.url().includes('/api/metrics')) : null;
     await page.goto(app+'/?tab='+tab);
+    if (samples) await (await samples).finished();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.locator('#view-'+tab).waitFor();
-    await page.waitForLoadState('networkidle',{timeout:2000}).catch(() => {});
+    if (tab === 'logs') await page.getByText(/slow query/).first().waitFor();
+    if (tab === 'access') await page.locator('#atotals').getByText('Requests').waitFor();
+    await page.mouse.move(0,0);
     await page.screenshot({path:output(tab),animations:'disabled'});
   }
   await page.close();
 }
 
 async function preview(browser) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({permissions:['clipboard-read','clipboard-write']});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
   await page.route('**/*', route => route.request().url().startsWith(site+'/') ? route.continue() : route.abort());
-  for (const [width,scheme] of [[1440,'dark'],[390,'light']]) {
+  const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    'Page overflow at '+page.viewportSize().width);
+  for (const [width,scheme] of [[1440,'dark'],[390,'light'],[1024,'light'],[320,'dark']]) {
     await page.setViewportSize({width,height:900});
     await page.emulateMedia({colorScheme:scheme,reducedMotion:'reduce'});
     await page.goto(site);
-    await page.screenshot({path:output('home-'+width)});
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.evaluate(() => Promise.all(Array.from(document.images, img => img.decode())));
+    await page.screenshot({path:output('home-'+width),fullPage:true});
+    await fits();
+    if (width < 860) await page.locator('[data-nav-toggle]').click();
+    await page.getByRole('link',{name:'Screenshots',exact:true}).click();
+    if (width < 860) assert.equal(await page.locator('[data-nav-toggle]').getAttribute('aria-expanded'),'false');
+    for (const view of await page.locator('[data-view]').all()) {
+      await view.click();
+      assert.equal(await page.locator('[data-view][aria-current]').count(),1);
+      assert.equal(await view.getAttribute('href'), await page.locator('#story-image').getAttribute('src').then(url=>new URL(url).pathname.slice(1)));
+      await page.locator('#story-image').evaluate(img => img.decode());
+      await fits();
+    }
+    await page.locator('#story-zoom').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#viewer[open]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#viewer').waitFor({state:'hidden'});
   }
+  await page.locator('[data-copy]').click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()),/make demo/);
+  await page.locator('[data-nav-toggle]').click();
+  await page.locator('[data-theme-toggle]').click();
+  await page.reload();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  assert.deepEqual(errors,[]);
   await page.close();
 }
 
@@ -60,6 +93,7 @@ async function preview(browser) {
   const browser = await chromium.launch({executablePath:process.env.CAPSCOPE_CHROME_PATH});
   try {
     await capture(browser);
+    await require('./product-hunt.cjs')(browser,out);
     await preview(browser);
   } finally {
     await browser.close();

@@ -155,7 +155,7 @@
 
         <div class="callout warn">
           <i data-lucide="shield-alert"></i>
-          <div>The compose file defaults <code>AUTH_PASS</code> to <code>change-me</code> — <b>change it</b> before exposing the app. The server refuses to start without a password at all.</div>
+          <div>Set <code>CAPSCOPE_AUTH_PASS</code> in Dokploy for the repository Compose file. A Dockerfile service takes <code>AUTH_PASS</code> directly.</div>
         </div>
 
         <div class="code-block">
@@ -166,9 +166,9 @@
           <pre><code><span class="c-key">services</span>:
   <span class="c-key">capscope</span>:
     <span class="c-key">build</span>: ..
-    <span class="c-key">ports</span>: [<span class="c-str">"8080:8080"</span>]
+    <span class="c-key">ports</span>: [<span class="c-str">"127.0.0.1:8080:8080"</span>]
     <span class="c-key">environment</span>:
-      <span class="c-key">AUTH_PASS</span>: change-me   <span class="c-comment"># change this</span>
+      <span class="c-key">AUTH_PASS</span>: "${CAPSCOPE_AUTH_PASS:?required}"
       <span class="c-key">MAX_DB_MB</span>: <span class="c-num">2048</span>
     <span class="c-key">volumes</span>:
       - capscope-data:/data
@@ -181,7 +181,7 @@
         <h2 id="domain">3. Domain and TLS</h2>
         <ul>
           <li>Add a <b>Domain</b> to the service — Dokploy routes it through its bundled Traefik — bound to container port <code>8080</code>.</li>
-          <li>Enable HTTPS / Let's Encrypt. <b>Do not expose the app on plain HTTP</b>: Basic auth credentials travel in clear text.</li>
+          <li>Enable HTTPS / Let's Encrypt. <b>Do not expose the app on plain HTTP</b>: Credentials travel in clear text.</li>
           <li>SSE works behind Traefik as-is. CapScope also sends <code>X-Accel-Buffering: no</code> for Nginx-style proxies, so the live tail streams even through buffers.</li>
         </ul>
 
@@ -330,14 +330,14 @@
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>

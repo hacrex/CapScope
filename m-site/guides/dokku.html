@@ -131,7 +131,7 @@ dokku storage:ensure-directory capscope --chown-on-add
 dokku storage:mount capscope /var/lib/dokku/data/storage/capscope:/data
 
 <span class="c-comment"># Docker socket access</span>
-dokku storage:mount capscope /var/run/docker.sock:/var/run/docker.sock</code></pre>
+dokku storage:mount capscope /var/run/docker.sock:/var/run/docker.sock:ro</code></pre>
         </div>
         <p>The <code>storage:mount</code> commands take effect on the next deploy, so mount them before your first push.</p>
 
@@ -146,7 +146,10 @@ dokku storage:mount capscope /var/run/docker.sock:/var/run/docker.sock</code></p
             <span>bash — environment</span>
             <button class="copy-btn" data-copy type="button"><i data-lucide="copy"></i><span data-copy-label>Copy</span></button>
           </div>
-          <pre><code>dokku config:set capscope AUTH_USER=admin AUTH_PASS=<span class="c-str">'a long random password'</span>
+          <pre><code>read -rsp 'New CapScope password: ' AUTH_PASS
+echo
+dokku config:set capscope AUTH_USER=admin AUTH_PASS="$AUTH_PASS"
+unset AUTH_PASS
 dokku config:set capscope MAX_DB_MB=<span class="c-num">2048</span>              <span class="c-comment"># optional size cap</span>
 dokku config:set capscope EXCLUDE=<span class="c-str">'^nginx|traefik'</span>       <span class="c-comment"># hide Dokku's own proxies</span></code></pre>
         </div>
@@ -187,7 +190,7 @@ dokku letsencrypt capscope</code></pre>
         </div>
         <div class="callout warn">
           <i data-lucide="shield-alert"></i>
-          <div><b>Do not expose CapScope on plain HTTP</b> — Basic auth credentials travel in clear text. Also re-run <code>dokku letsencrypt capscope</code> before the certificate expires.</div>
+          <div><b>Do not expose CapScope on plain HTTP</b> — Credentials travel in clear text. Also re-run <code>dokku letsencrypt capscope</code> before the certificate expires.</div>
         </div>
 
         <h3 id="scale">Scaling</h3>
@@ -315,14 +318,14 @@ dokku letsencrypt capscope</code></pre>
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>

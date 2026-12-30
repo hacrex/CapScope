@@ -1,16 +1,36 @@
 {
-  "name": "CapScope — Containers Never Truly Disappear",
+  "name": "CapScope \u2014 Container crash replay",
   "short_name": "CapScope",
-  "description": "Self-hosted Docker observability in one binary: persistent logs with full-text search, crash snapshots, CPU/memory history, deploy markers and alerts.",
+  "description": "Replay the last minutes of a crashed container. Search persistent logs, inspect memory samples and compare lifecycle events in one self-hosted Go binary.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#08090c",
   "theme_color": "#08090c",
   "icons": [
-    { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
-    { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

@@ -123,7 +123,7 @@
           <li>CapRover &ge; 1.10 with dashboard access. The CLI is optional.</li>
           <li>Outbound internet on the CapRover host during the first build — Go modules are downloaded then.</li>
           <li>2&ndash;4 GB of RAM available for the build.</li>
-          <li>A password for Basic auth: <code>openssl rand -base64 24</code>.</li>
+          <li>A password for local authentication: <code>openssl rand -base64 24</code>.</li>
         </ul>
 
         <h2 id="create">Create the app</h2>
@@ -180,7 +180,7 @@
 
         <div class="callout danger">
           <i data-lucide="shield-alert"></i>
-          <div><b>HTTPS is mandatory in production.</b> Do not expose this app on plain HTTP — Basic auth credentials travel in clear text. Mounting <code>docker.sock</code> is also root equivalent on the host; see the hardening section below for a read-only alternative.</div>
+          <div><b>HTTPS is mandatory in production.</b> Do not expose this app on plain HTTP — Credentials travel in clear text. Mounting <code>docker.sock</code> is also root equivalent on the host; see the hardening section below for a read-only alternative.</div>
         </div>
 
         <p>CapRover's nginx does not buffer the live stream: CapScope sends <code>X-Accel-Buffering: no</code> so SSE flows through as-is.</p>
@@ -201,7 +201,7 @@ caprover deploy</code></pre>
         <div class="steps">
           <div class="step">
             <h3>Open and log in</h3>
-            <p>Visit <code>https://capscope.&lt;root-domain&gt;</code> and log in with the Basic auth credentials.</p>
+            <p>Visit <code>https://capscope.&lt;root-domain&gt;</code> and log in with the Credentials.</p>
           </div>
           <div class="step">
             <h3>Check the container count</h3>
@@ -266,7 +266,7 @@ caprover deploy</code></pre>
             </tbody>
           </table>
         </div>
-        <p class="muted">Single-node CapRover is fine: CapScope only sees containers on the node its task lands on. Multi-node agent mode is on the roadmap.</p>
+        <p class="muted">Single-node CapRover is fine: CapScope only sees containers on the node its task lands on.</p>
 
         <nav class="doc-pager">
           <a class="pager-link" href="docker.html">
@@ -335,14 +335,14 @@ caprover deploy</code></pre>
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>

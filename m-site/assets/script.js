@@ -55,6 +55,8 @@
     if (link) {
       var m = document.getElementById("nav-links");
       if (m) m.classList.remove("open");
+      var trigger = document.querySelector("[data-nav-toggle]");
+      if (trigger) trigger.setAttribute("aria-expanded", "false");
     }
   });
 
