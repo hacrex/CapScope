@@ -284,7 +284,7 @@ func TestReplaySessionAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	id, err := st.InsertSnapshot(store.Snapshot{
 		TS: 500000, App: "shop", ContainerID: "one", Kind: "crash", ExitCode: 137,
 		Inspect: json.RawMessage(`{"secret":"canary"}`), Logs: []store.LogRow{{Line: "password=canary"}},
@@ -301,7 +301,7 @@ func TestReplaySessionAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ro.Close()
+	defer func() { _ = ro.Close() }()
 	if _, err := ro.InsertSnapshot(store.Snapshot{TS: 1, App: "test"}); err == nil {
 		t.Fatal("read-only connection accepted a write")
 	}

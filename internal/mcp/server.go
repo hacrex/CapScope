@@ -65,45 +65,39 @@ func (s *Server) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return // shutdown: don't block forever in dec.Decode (goroutine leak)
 			}
-			var raw json.RawMessage
-			if err := dec.Decode(&raw); err != nil {
-				msgCh <- msgResult{err: err}
-				return
-			}
 			var msg Message
-			if err := json.Unmarshal(raw, &msg); err != nil {
-				msgCh <- msgResult{err: err}
+			err := dec.Decode(&msg)
+			select {
+			case msgCh <- msgResult{msg: msg, err: err}:
+			case <-ctx.Done():
 				return
 			}
-			msgCh <- msgResult{msg: msg}
+			if err != nil {
+				return
+			}
 		}
 	}()
 
-	decodeErrs := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case result := <-msgCh:
+			if errors.Is(result.err, io.EOF) {
+				return nil
+			}
 			if result.err != nil {
-				if errors.Is(result.err, io.EOF) || errors.Is(result.err, io.ErrUnexpectedEOF) {
-					return nil
-				}
-				decodeErrs++
-				s.log.Warn("mcp: decode error", "err", result.err)
-				if decodeErrs >= 5 {
-					s.log.Warn("mcp: too many decode errors, stopping")
-					return nil
-				}
+				// A failed decoder cannot resume. Do not wait on the exited reader.
+				return errors.New("invalid MCP input")
+			}
+			if result.msg.ID == nil {
+				// No supported notification needs to update server state.
 				continue
 			}
-			decodeErrs = 0
 			resp := s.handle(ctx, result.msg)
-			if resp.ID != nil || result.msg.ID != nil || result.msg.Method == "initialize" || result.msg.Method == "" {
-				if err := enc.Encode(resp); err != nil {
-					s.log.Warn("mcp: encode error", "err", err)
-					return err
-				}
+			if err := enc.Encode(resp); err != nil {
+				s.log.Warn("mcp: encode error", "err", err)
+				return err
 			}
 		}
 	}

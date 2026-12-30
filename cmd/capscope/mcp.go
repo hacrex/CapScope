@@ -22,7 +22,7 @@ func runMCP(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	sessions := auth.SessionFile(path + ".sessions")
 	srv := mcp.New(st, sessions, log)

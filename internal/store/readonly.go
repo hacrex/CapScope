@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"net/url"
 	"path/filepath"
@@ -19,7 +20,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(2)
 	var legacy int
-	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('logs') WHERE name='container'").Scan(&legacy); err != nil {
+	if err := db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM pragma_table_info('logs') WHERE name='container'").Scan(&legacy); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
