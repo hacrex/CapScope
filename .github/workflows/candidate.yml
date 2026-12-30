@@ -34,10 +34,12 @@ jobs:
         run: |
           version=$(cat VERSION)
           args=()
-          # Only the transition that adds VERSION builds the first stable
-          # package. Subsequent commits and manual runs remain previews.
-          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] &&
-              git diff --name-only --diff-filter=A "$BASE_SHA" HEAD -- VERSION | grep -qx VERSION; then
+          # Build stable artifacts only for the reviewed 1.0.0 -> 1.0.1 change.
+          # Manual runs and subsequent pushes continue to produce previews.
+          if [[ "$version" == v1.0.1 && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]] &&
+              [[ $(git show "$BASE_SHA:VERSION") == v1.0.0 ]]; then
+            grep -Fxq 'version: 0.2.1' deploy/charts/capscope/Chart.yaml
+            grep -Fxq 'appVersion: "v1.0.1"' deploy/charts/capscope/Chart.yaml
             args+=(--release)
           else
             version="$version-preview.g$(git rev-parse HEAD | cut -c1-12)"
@@ -55,7 +57,7 @@ jobs:
           image="ghcr.io/hacrex/capscope:$version"
           test "$(docker run --rm --pull=never --network none "$image" version)" = "capscope $version"
           echo "Verified AMD64 executable and offline image $image"
-      - name: Migrate from v0.6 and restore the backup with the old server
+      - name: Verify upgrades and cold restores from v0.6 and v1.0.0
         run: bash scripts/check-upgrade.sh "$RUNNER_TEMP/package/capscope-linux-amd64"
       - name: Benchmark SQLite writes, search, incident history and fan-out
         shell: bash
@@ -89,9 +91,9 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/package"
           sha256sum --check SHA256SUMS
-          if [[ $(cat VERSION) == v1.0.0 ]]; then
-            test -s capscope-0.2.0.tgz
-            grep -Fxq '# CapScope v1.0.0' RELEASE.md
+          if [[ $(cat VERSION) == v1.0.1 ]]; then
+            test -s capscope-0.2.1.tgz
+            grep -Fxq '# CapScope v1.0.1' RELEASE.md
           fi
           test "$(uname -m)" = aarch64
           chmod +x capscope-linux-arm64
@@ -110,17 +112,17 @@ jobs:
           echo "Verified ARM64 executable, startup, health, SQLite and authentication"
 
   publish:
-    name: Publish v1.0.0
+    name: Publish v1.0.1
     needs: [candidate, arm64]
     if: >-
       github.repository == 'hacrex/CapScope' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' && needs.candidate.outputs.version == 'v1.0.0'
+      github.ref == 'refs/heads/main' && needs.candidate.outputs.version == 'v1.0.1'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       actions: read
       contents: write
-    concurrency: capscope-release-v1.0.0
+    concurrency: capscope-release-v1.0.1
     steps:
       - name: Require passing main workflows for the same commit
         env:
@@ -155,20 +157,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd "$RUNNER_TEMP/package"
-          tag=v1.0.0
+          tag=v1.0.1
           api="repos/$GH_REPO"
-          files=(BUILD-INFO LICENSE RELEASE.md VERSION benchmarks.txt capscope-0.2.0.tgz
+          files=(BUILD-INFO LICENSE RELEASE.md VERSION benchmarks.txt capscope-0.2.1.tgz
                  capscope-linux-amd64 capscope-linux-arm64 capscope-linux-amd64.docker.tar.gz SHA256SUMS)
           test "$(cat VERSION)" = "$tag"
           grep -Fxq "commit $GITHUB_SHA" BUILD-INFO
           sha256sum --check SHA256SUMS
           test "$(gh api "$api/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
-          gh api "$api/git/matching-refs/tags/$tag" | jq -e 'all(.[]; .ref != "refs/tags/v1.0.0")'
-          gh api "$api/releases?per_page=100" | jq -e 'all(.[]; .tag_name != "v1.0.0")'
+          gh api "$api/git/matching-refs/tags/$tag" | jq -e 'all(.[]; .ref != "refs/tags/v1.0.1")'
+          gh api "$api/releases?per_page=100" | jq -e 'all(.[]; .tag_name != "v1.0.1")'
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "CapScope $tag" \
             --notes-file RELEASE.md "${files[@]}"
           id=$(gh api "$api/releases?per_page=100" | jq -er --arg sha "$GITHUB_SHA" '
-            [.[] | select(.tag_name == "v1.0.0" and .draft and .target_commitish == $sha)]
+            [.[] | select(.tag_name == "v1.0.1" and .draft and .target_commitish == $sha)]
             | select(length == 1) | .[0].id')
           # Compare GitHub's digests with the downloaded build, including
           # the checksum file itself, before publishing the draft.

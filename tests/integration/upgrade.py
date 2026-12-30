@@ -42,7 +42,7 @@ def require(value, label):
 
 
 @contextmanager
-def server(binary, path, password):
+def server(binary, path, password, *, with_token=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         addr = "127.0.0.1:%d" % sock.getsockname()[1]
@@ -75,7 +75,7 @@ def server(binary, path, password):
                     time.sleep(0.1)
             token = api("login", {"username": "admin", "password": password})["token"]
             require(token, "missing dashboard session")
-            yield api
+            yield (api, token) if with_token else api
         finally:
             proc.terminate()
             try:
@@ -164,15 +164,78 @@ def rehearse(root, seed, old, candidate):
     print("Verified restored backup with the v0.6 server", flush=True)
 
 
+def verify_mcp(candidate, path, token, reports):
+    messages = [
+        {"id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "upgrade-test", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+    ]
+    for i in (1, 2):
+        messages.append({"id": i + 2, "method": "tools/call",
+                         "params": {"name": "replay_incident", "arguments": {"id": i}}})
+    wire = "".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages)
+    run = subprocess.run([candidate, "mcp"], input=wire, text=True, capture_output=True,
+                         env={"DB_PATH": str(path), "CAPSCOPE_MCP_TOKEN": token, "HOME": str(path.parent)},
+                         timeout=25, check=True)
+    require(token not in run.stdout + run.stderr, "MCP session disclosure")
+    replies = [json.loads(line) for line in run.stdout.splitlines()]
+    require([r["id"] for r in replies] == [1, 2, 3, 4], "MCP response framing")
+    tools = {tool["name"] for tool in replies[1]["result"]["tools"]}
+    require("replay_incident" in tools and "run_sql" not in tools, "MCP defaults")
+    for response, report in zip(replies[2:], reports):
+        replay = json.loads(response["result"]["content"][0]["text"])
+        require(replay == report, "MCP/HTTP incident evidence differs")
+
+
+def rehearse_v1(root, seed, old, candidate):
+    live, original, restored = (root / name for name in ("live.db", "backup.db", "restored.db"))
+    password = secrets.token_hex(24)
+    subprocess.run([seed, live], check=True, cwd=root)
+
+    def evidence(api):
+        require(len(api("logs?app=blog&q=payments")["logs"]) == 8, "historical search")
+        reports = [api(f"snapshots/{i}/recorder") for i in (1, 2)]
+        for report, code in zip(reports, ("oom", "signal")):
+            require(report["snapshot"]["exit_code"] == 137, "exit code")
+            require(report["explanation"]["code"] == code, "diagnosis")
+            require(report["events"][-1]["action"] == "destroy", "lifecycle")
+        return reports
+
+    with server(old, live, password) as api:
+        before = evidence(api)
+    backup(live, original)
+    digest = hashlib.sha256(original.read_bytes()).digest()
+    with server(candidate, live, password, with_token=True) as (api, token):
+        reports = evidence(api)
+        require(reports == before, "changed v1.0.0 recordings")
+        verify_mcp(candidate, live, token, reports)
+        api("deploys", {"app": "shop", "version": "post-upgrade"})
+    with server(candidate, live, password) as api:
+        require(evidence(api) == before, "changed recordings after restart")
+        require(api("deploys?app=shop")["deploys"][0]["version"] == "post-upgrade", "write lost")
+    with closing(sqlite3.connect(live)) as db:
+        require(db.execute("PRAGMA integrity_check").fetchone() == ("ok",), "integrity")
+        require(not db.execute("PRAGMA foreign_key_check").fetchall(), "foreign keys")
+    backup(original, restored)
+    with server(old, restored, password) as api:
+        require(evidence(api) == before, "changed recordings after restore")
+        require(len(api("deploys?app=shop")["deploys"]) == 1, "restore included new writes")
+    require(hashlib.sha256(original.read_bytes()).digest() == digest, "backup changed")
+    print("Verified v1.0.0 upgrade, FTS, both HTTP and MCP replays, restart and cold restore", flush=True)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        raise SystemExit("usage: upgrade.py V06_SEED V06_SERVER CANDIDATE")
+    if len(sys.argv) != 4 and sys.argv[4:] != ["--from-v1"]:
+        raise SystemExit("usage: upgrade.py SEED SERVER CANDIDATE [--from-v1]")
     with tempfile.TemporaryDirectory() as tmp:
         with socketserver.UnixStreamServer(tmp + "/empty.sock", EmptyDocker) as daemon:
             thread = threading.Thread(target=daemon.serve_forever, daemon=True)
             thread.start()
             try:
-                rehearse(Path(tmp), *(Path(arg).resolve() for arg in sys.argv[1:]))
+                check = rehearse_v1 if len(sys.argv) == 5 else rehearse
+                check(Path(tmp), *(Path(arg).resolve() for arg in sys.argv[1:4]))
             finally:
                 daemon.shutdown()
                 thread.join()

@@ -1,6 +1,6 @@
 # Investigate a crash from an MCP client
 
-Build this revision with Go 1.26. The original v1.0.0 release archive predates these changes.
+Use the v1.0.1 executable or build this revision with Go 1.26. The original v1.0.0 release archive predates these changes.
 
 ```sh
 go build -tags "sqlite_omit_load_extension fts5" -o ./capscope ./cmd/capscope
