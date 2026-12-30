@@ -123,3 +123,22 @@ func (m *SessionManager) save() {
 		m.log.Warn("auth: cannot rotate session file into place", "err", err)
 	}
 }
+
+// SessionFile verifies an existing session from another process. Never start
+// a reaper or overwrite the web server's session file from a stdio client.
+type SessionFile string
+
+func (path SessionFile) Validate(token string) (int64, string, string, bool) {
+	var f persistFile
+	b, err := os.ReadFile(string(path))
+	if token == "" || err != nil || len(b) > fileLimit || json.Unmarshal(b, &f) != nil {
+		return 0, "", "", false
+	}
+	key, err := hex.DecodeString(f.Key)
+	if err != nil || len(key) < 16 {
+		return 0, "", "", false
+	}
+	m := SessionManager{key: key}
+	s, ok := f.Sessions[m.mac(token)]
+	return s.UserID, s.User, s.Role, ok && s.User != "" && s.Expires > time.Now().Unix()
+}

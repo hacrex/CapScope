@@ -360,6 +360,9 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	if s.r == s.w {
+		return s.r.Close()
+	}
 	s.r.Close()
 	return s.w.Close()
 }
@@ -3251,5 +3254,3 @@ type AuditLogRow struct {
 	Target  string           `json:"target"`
 	Meta    map[string]string `json:"meta,omitempty"`
 }
-
-

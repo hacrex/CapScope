@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"strings"
 	"testing"
 
 	"capscope/internal/auth"
+	"capscope/internal/recording"
 	"capscope/internal/store"
 )
 
@@ -32,7 +34,7 @@ func slogDiscard() *slog.Logger {
 // test server treats the session as authenticated (mirroring a real MCP client).
 func authenticate(t *testing.T, srv *Server) string {
 	t.Helper()
-	token, err := srv.sessions.CreateSession(1, "tester", auth.RoleViewer)
+	token, err := srv.sessions.(*auth.SessionManager).CreateSession(1, "tester", auth.RoleAdmin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,7 @@ func TestServerListTools(t *testing.T) {
 	if len(result.Tools) != 5 {
 		t.Fatalf("expected 5 tools, got %d: %+v", len(result.Tools), result.Tools)
 	}
-	toolNames := []string{"query_logs", "list_snapshots", "get_snapshot", "run_sql", "explain_crash"}
+	toolNames := []string{"query_logs", "list_snapshots", "get_snapshot", "replay_incident", "explain_crash"}
 	found := make(map[string]bool)
 	for _, tool := range result.Tools {
 		found[tool["name"].(string)] = true
@@ -90,6 +92,7 @@ func TestServerListTools(t *testing.T) {
 
 func TestServerRunSQL(t *testing.T) {
 	srv, st := newTestServer(t)
+	srv.AllowSQL = true
 	authenticate(t, srv)
 
 	// Insert a test row directly
@@ -115,7 +118,7 @@ func TestServerRunSQL(t *testing.T) {
 		Columns []string         `json:"columns"`
 		Rows    []map[string]any `json:"rows"`
 	}
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
+	if err := json.Unmarshal(toolText(t, resp), &result); err != nil {
 		t.Fatalf("failed to unmarshal result: %v", err)
 	}
 	if len(result.Columns) == 0 {
@@ -131,6 +134,7 @@ func TestServerRunSQL(t *testing.T) {
 
 func TestServerRunSQLRejectsWrite(t *testing.T) {
 	srv, _ := newTestServer(t)
+	srv.AllowSQL = true
 	authenticate(t, srv)
 
 	msg := Message{
@@ -154,6 +158,7 @@ func TestServerRunSQLRejectsWrite(t *testing.T) {
 
 func TestServerRunSQLRejectsInsert(t *testing.T) {
 	srv, _ := newTestServer(t)
+	srv.AllowSQL = true
 	authenticate(t, srv)
 
 	msg := Message{
@@ -212,7 +217,7 @@ func TestServerGetSnapshot(t *testing.T) {
 		App      string `json:"app"`
 		ExitCode int    `json:"exit_code"`
 	}
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
+	if err := json.Unmarshal(toolText(t, resp), &result); err != nil {
 		t.Fatalf("failed to unmarshal result: %v", err)
 	}
 	if result.ID != id {
@@ -260,4 +265,74 @@ func TestServerAuthRequiredTools(t *testing.T) {
 func jsonID(s string) *json.RawMessage {
 	r := json.RawMessage(s)
 	return &r
+}
+
+func toolText(t *testing.T, resp Message) []byte {
+	t.Helper()
+	var r struct {
+		Content []struct{ Type, Text string }
+	}
+	if resp.Error != nil || json.Unmarshal(resp.Result, &r) != nil || len(r.Content) != 1 || r.Content[0].Type != "text" {
+		t.Fatalf("bad MCP response: %s, %v", resp.Result, resp.Error)
+	}
+	return []byte(r.Content[0].Text)
+}
+
+func TestReplaySessionAndEvidence(t *testing.T) {
+	path := t.TempDir() + "/demo file.db"
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	id, err := st.InsertSnapshot(store.Snapshot{
+		TS: 500000, App: "shop", ContainerID: "one", Kind: "crash", ExitCode: 137,
+		Inspect: json.RawMessage(`{"secret":"canary"}`), Logs: []store.LogRow{{Line: "password=canary"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cid := range []string{"one", "two"} {
+		if err := st.RecordLifecycle(t.Context(), store.LifecycleEvent{App: "shop", ContainerID: cid, TimeNS: 500001000000, Action: "destroy"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ro, err := store.OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ro.Close() }()
+	if _, err := ro.InsertSnapshot(store.Snapshot{TS: 1, App: "test"}); err == nil {
+		t.Fatal("read-only connection accepted a write")
+	}
+	sessions := auth.NewPersistentSessionManager(path+".sessions", slogDiscard())
+	srv := New(ro, auth.SessionFile(path+".sessions"), slogDiscard())
+	call := func(method, params string) Message {
+		return srv.handle(t.Context(), Message{JSONRPC: "2.0", ID: jsonID("1"), Method: method, Params: json.RawMessage(params)})
+	}
+	for _, role := range []string{auth.RoleViewer, auth.RoleAdmin} {
+		srv.Token, err = sessions.CreateSession(1, "tester", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := call("initialize", "{}")
+		if (resp.Error == nil) != (role == auth.RoleAdmin) {
+			t.Fatalf("unexpected access for %s: %v", role, resp.Error)
+		}
+	}
+	if call("tools/call", `{"name":"run_sql","arguments":{"sql":"SELECT 1"}}`).Error == nil {
+		t.Fatal("SQL must be opt-in")
+	}
+	if call("tools/call", `{"name":"replay_incident","arguments":{"id":0}}`).Error == nil {
+		t.Fatal("accepted invalid id")
+	}
+	raw := toolText(t, call("tools/call", `{"name":"replay_incident","arguments":{"id":`+strconv.FormatInt(id, 10)+`}}`))
+	var r recording.Recording
+	if json.Unmarshal(raw, &r) != nil || strings.Contains(string(raw), "canary") || len(r.Events) != 1 || r.Explanation.Code != "exit_137" {
+		t.Fatalf("bad replay: %s", raw)
+	}
+	sessions.Delete(srv.Token)
+	if call("tools/list", "{}").Error == nil {
+		t.Fatal("revoked session still active")
+	}
 }

@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"capscope/internal/diagnosis"
-	"capscope/internal/logproc"
+	incident "capscope/internal/recording"
 	"capscope/internal/store"
 )
 
@@ -52,16 +51,7 @@ func (s *Server) recorderEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, page)
 }
 
-type recording struct {
-	Version     int                    `json:"version"`
-	Enabled     bool                   `json:"enabled"`
-	FromMS      int64                  `json:"from_ms"`
-	ToMS        int64                  `json:"to_ms"`
-	Snapshot    store.Snapshot         `json:"snapshot"`
-	Events      []store.LifecycleEvent `json:"events"`
-	Truncated   bool                   `json:"truncated"`
-	Explanation diagnosis.Report       `json:"explanation"`
-}
+type recording = incident.Recording
 
 func window(raw string, fallback time.Duration) (int64, error) {
 	if raw == "" {
@@ -100,60 +90,12 @@ func (s *Server) snapshotRecording(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScopedApp(w, r, sn.App) {
 		return
 	}
-	out := recording{
-		Explanation: diagnosis.Analyze(sn),
-		Version: 1, Enabled: s.cfg.RecorderEnabled, Snapshot: exportSnapshot(sn),
-		FromMS: max(int64(0), sn.TS-before), ToMS: sn.TS + after,
-		Events: []store.LifecycleEvent{},
-	}
-	if sn.App != "" && sn.ContainerID != "" {
-		q := store.EventQuery{
-			App: sn.App, ContainerID: sn.ContainerID, HostID: sn.HostID,
-			FromMS: out.FromMS, ToMS: sn.TS, Limit: 200,
-		}
-		left, err := s.st.Lifecycle(r.Context(), q)
-		if err != nil {
-			fail(w, 500, errors.New("cannot load pre-incident events"))
-			return
-		}
-		out.Events, out.Truncated = left.Events, left.Truncated
-		if after > 0 {
-			q.FromMS, q.ToMS, q.First = sn.TS+1, out.ToMS, true
-			right, err := s.st.Lifecycle(r.Context(), q)
-			if err != nil {
-				fail(w, 500, errors.New("cannot load post-incident events"))
-				return
-			}
-			out.Events = append(out.Events, right.Events...)
-			out.Truncated = out.Truncated || right.Truncated
-		}
+	out, err := incident.Build(r.Context(), s.st, sn, before, after, s.cfg.RecorderEnabled)
+	if err != nil {
+		fail(w, 500, errors.New("cannot load incident events"))
+		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="capscope-recording-%d.json"`, id))
 	writeJSON(w, out)
-}
-
-// The export is deliberately narrower than Docker inspect or an arbitrary
-// log row. Reapply text redaction even for older, unredacted snapshots.
-func exportSnapshot(sn store.Snapshot) store.Snapshot {
-	sn.Inspect = nil
-	sn.Error = logproc.Redact(sn.Error)
-	sn.Summary = logproc.Redact(sn.Summary)
-	sn.Image = logproc.Redact(sn.Image)
-	sn.Container = logproc.Redact(sn.Container)
-	sn.App = logproc.Redact(sn.App)
-	if sn.Deploy != nil {
-		d := *sn.Deploy
-		d.App, d.Version, d.Note = sn.App, logproc.Redact(d.Version), ""
-		sn.Deploy = &d
-	}
-	logs := make([]store.LogRow, 0, len(sn.Logs))
-	for _, row := range sn.Logs {
-		logs = append(logs, store.LogRow{
-			TSMs: row.TSMs, Stream: row.Stream, Level: row.Level, Line: logproc.Redact(row.Line),
-			App: sn.App, Container: sn.Container, ContainerID: sn.ContainerID, HostID: sn.HostID,
-		})
-	}
-	sn.Logs = logs
-	return sn
 }

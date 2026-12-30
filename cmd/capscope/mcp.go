@@ -3,32 +3,32 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
 	"os/signal"
 	"syscall"
 
 	"capscope/internal/auth"
-	"capscope/internal/config"
 	"capscope/internal/mcp"
 	"capscope/internal/store"
 )
 
 // runMCP runs the MCP (Model Context Protocol) server over stdio.
-// It exposes read-only tools over the CapScope SQLite store:
-//   query_logs, list_snapshots, get_snapshot, run_sql.
-// Auth is handled via the session token passed in the MCP initialize request.
 func runMCP(log *slog.Logger) error {
-	cfg, err := config.Load()
+	path := os.Getenv("DB_PATH")
+	if path == "" {
+		path = "/data/capscope.db"
+	}
+	st, err := store.OpenReadOnly(path)
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(cfg.DBPath)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
-	sessions := auth.NewPersistentSessionManager(cfg.DBPath+".sessions", log)
+	sessions := auth.SessionFile(path + ".sessions")
 	srv := mcp.New(st, sessions, log)
+	srv.Version = version
+	srv.Token = os.Getenv("CAPSCOPE_MCP_TOKEN")
+	srv.AllowSQL = os.Getenv("CAPSCOPE_MCP_SQL") == "true"
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

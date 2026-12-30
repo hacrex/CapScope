@@ -12,7 +12,11 @@ import (
 var version = "dev"
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelFromEnv()}))
+	output := os.Stdout
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		output = os.Stderr
+	}
+	log := slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{Level: levelFromEnv()}))
 	if err := run(log, os.Args[1:]); err != nil && !errors.Is(err, errHelp) {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
