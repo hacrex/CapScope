@@ -141,7 +141,7 @@
               <tr><td><code>internal/store</code></td><td>Schema, migrations (<code>PRAGMA user_version</code>), batched inserts, filtered queries, metric bucketing, pruning and the size cap. One writer, a small read-only pool.</td></tr>
               <tr><td><code>internal/hub</code></td><td>Non-blocking fan-out of committed log rows to SSE subscribers, with per-subscriber filters and a drop counter.</td></tr>
               <tr><td><code>internal/logproc</code></td><td><code>Redact</code> (secret masking) and <code>Level</code> (level heuristic).</td></tr>
-              <tr><td><code>internal/api</code></td><td>JSON endpoints, SSE stream, Basic auth, Markdown export, embedded UI.</td></tr>
+              <tr><td><code>internal/api</code></td><td>JSON endpoints, SSE stream, local authentication, Markdown export, embedded UI.</td></tr>
               <tr><td><code>internal/alerts</code></td><td>Rule loading and validation (hot-reloaded JSON), evaluation engine, notification channels.</td></tr>
               <tr><td><code>internal/config</code></td><td>Environment parsing and validation. Fails fast on a missing password.</td></tr>
             </tbody>
@@ -254,7 +254,7 @@
           <table>
             <thead><tr><th>Concern</th><th>Approach</th></tr></thead>
             <tbody>
-              <tr><td>Access to UI and API</td><td>HTTP Basic auth with constant-time comparison, required unless <code>ALLOW_NO_AUTH=true</code>. <code>/healthz</code> is open.</td></tr>
+              <tr><td>Access to UI and API</td><td>Local sessions by default, with proxy and OIDC options. <code>/healthz</code> is open.</td></tr>
               <tr><td>Transport</td><td>CapScope speaks plain HTTP — put it behind your platform's HTTPS.</td></tr>
               <tr><td>Docker access</td><td>The socket is root equivalent. Prefer <code>DOCKER_HOST=tcp://</code> pointing at a read-only socket proxy exposing only <code>GET /containers/*</code>, <code>/events</code> and <code>/_ping</code>. CapScope only issues GET requests.</td></tr>
               <tr><td>Secrets in logs</td><td>Best-effort masking before storage and before display: JWT, Bearer/Basic, <code>key=value</code> for password/secret/token/api key/authorization, URL credentials, AWS key ids, PEM private keys.</td></tr>
@@ -297,7 +297,7 @@
 
         <div class="callout info">
           <i data-lucide="zap"></i>
-          <div><b>Roadmap:</b> Prometheus <code>/metrics</code> endpoint, agent mode for multi-node clusters, row normalization, per-app permissions, OIDC, and access-log attribution with GeoIP.</div>
+          <div>See the <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md">recorder documentation</a> for event capture, retention and export limitations.</div>
         </div>
 
         <nav class="doc-pager">
@@ -367,14 +367,14 @@
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>

@@ -175,6 +175,8 @@
               <tr><td>Live logs</td><td>Per-app sidebar, virtual-scrolled live tail over SSE, pause/follow, load older, split view for up to 4 replicas side by side, JSON pretty-print on click.</td></tr>
               <tr><td>Search history</td><td>FTS5 full-text search, regex mode, or raw SQL via <code>/api/sql</code>; filter by level, stream and replica.</td></tr>
               <tr><td>History after redeploy</td><td>Logs and samples persist in SQLite with age and size retention — searchable long after the container is gone.</td></tr>
+              <tr><td>Black Box Recorder</td><td><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md">Replay an incident</a> with lifecycle events, sampled resource use, recent deploys and evidence behind the assessment. Export the recording as JSON.</td></tr>
+              <tr><td>Runtimes</td><td>Docker, <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/PODMAN.md">rootless Podman</a> or <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/KUBERNETES.md">one Kubernetes namespace</a>.</td></tr>
               <tr><td>Crash snapshots</td><td>Exit code, OOM flag, restart count, uptime, last N log lines, last N metric samples, plain-language summary, Markdown export.</td></tr>
               <tr><td>Restart loops</td><td>Deaths counted in a sliding window; looping containers flagged with <code>↻</code>.</td></tr>
               <tr><td>Access logs</td><td>GoAccess-style panels: status codes, top paths, IPs (anonymized), referrers, timeline, CSV export.</td></tr>
@@ -183,7 +185,7 @@
               <tr><td>Distributed tracing</td><td>OTLP trace ingestion, trace list with duration/error filtering, SVG span waterfall diagrams.</td></tr>
               <tr><td>Incident management</td><td>Open / acknowledge / resolved incident lifecycle linked to alerts and crash snapshots.</td></tr>
               <tr><td>Container health</td><td>Docker health-check status surfaced as badges on container rows and dashboard cells.</td></tr>
-              <tr><td>Security</td><td>Secret redaction before storage, Basic auth required by default, admin audit log.</td></tr>
+              <tr><td>Security</td><td>Secret redaction before storage, local authentication by default, admin audit log.</td></tr>
             </tbody>
           </table>
         </div>
@@ -232,7 +234,7 @@
           </div>
         </div>
 
-        <h2 id="requirements">Requirements</h2>
+        <h2 id="requirements">Docker requirements</h2>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Need</th><th>Detail</th></tr></thead>
@@ -240,7 +242,7 @@
               <tr><td><code>docker.sock</code></td><td>Read access to the Docker Engine API — the socket itself, or a read-only socket proxy via <code>DOCKER_HOST=tcp://…</code>.</td></tr>
               <tr><td><code>/data</code> volume</td><td>SQLite lives here. Without it, history and snapshots die on redeploy.</td></tr>
               <tr><td><code>AUTH_PASS</code></td><td>Mandatory. The server refuses to start without it unless <code>ALLOW_NO_AUTH=true</code>.</td></tr>
-              <tr><td>Port</td><td><code>8080</code> in the container. Terminate TLS in front of it — Basic auth over plain HTTP travels in clear text.</td></tr>
+              <tr><td>Port</td><td><code>8080</code> in the container. Terminate TLS in front of it — plain HTTP exposes credentials.</td></tr>
               <tr><td>Log drivers</td><td><code>json-file</code>, <code>local</code> and <code>journald</code> are supported through the Docker logs API.</td></tr>
               <tr><td>Replicas</td><td>Exactly one. Two CapScope instances against the same database would fight over the single writer.</td></tr>
             </tbody>
@@ -249,34 +251,37 @@
 
         <div class="callout danger">
           <i data-lucide="shield-alert"></i>
-          <div><b>Docker socket access is root equivalent.</b> Use Basic auth, HTTPS, and preferably a read-only socket proxy in production. Redaction and level detection are heuristics — never treat redaction as your only secret protection.</div>
+          <div><b>Docker socket access is root equivalent.</b> Use authentication, HTTPS, and preferably a read-only socket proxy in production. Redaction and level detection are heuristics — never treat redaction as your only secret protection.</div>
         </div>
 
-        <h2 id="install">Install it</h2>
+        <h2 id="install">Install on Docker</h2>
+        <p>For a new installation, download <code>capscope-linux-amd64.docker.tar.gz</code> and <code>SHA256SUMS</code> from the <a href="https://github.com/hacrex/CapScope/releases/tag/v1.0.0">v1.0.0 release</a>. <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RELEASE.md#docker-and-kubernetes">Verify and load the archive</a> on Linux AMD64, or build the image from the v1.0.0 tag. Use a unique password for the first admin. For an existing database, rotate it in account settings. The Docker socket grants control of the host even with <code>:ro</code>. See the <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/deploy/PRODUCTION.md">restricted proxy configuration</a> for production.</p>
         <div class="code-block">
           <div class="code-head">
             <span>bash</span>
             <button class="copy-btn" data-copy type="button"><i data-lucide="copy"></i><span data-copy-label>Copy</span></button>
           </div>
-          <pre><code>docker run -d --name capscope \
-  -p 8080:8080 \
-  -e AUTH_PASS=<span class="c-str">'change-me'</span> \
+          <pre><code>read -rsp 'CapScope admin password: ' AUTH_PASS
+echo
+export AUTH_PASS
+docker run -d --pull=never --name capscope \
+  -p 127.0.0.1:8080:8080 \
+  -e AUTH_USER=admin -e AUTH_PASS \
   -v capscope-data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   --restart unless-stopped \
-  ghcr.io/hacrex/capscope:latest</code></pre>
+  ghcr.io/hacrex/capscope:v1.0.0
+unset AUTH_PASS</code></pre>
         </div>
-        <p>Or build from source:</p>
+        <p>To explore two synthetic incidents locally without a Docker socket, use Bash, Go 1.26 and Make.</p>
         <div class="code-block">
           <div class="code-head">
             <span>bash</span>
             <button class="copy-btn" data-copy type="button"><i data-lucide="copy"></i><span data-copy-label>Copy</span></button>
           </div>
-          <pre><code>git clone https://github.com/hacrex/CapScope.git
-<span class="c-cmd">cd</span> CapScope
-make run      <span class="c-comment"># http://127.0.0.1:8080 (local testing, no auth)</span>
-make demo     <span class="c-comment"># UI with fake data</span>
-make test     <span class="c-comment"># full test suite</span></code></pre>
+          <pre><code>git clone --branch v1.0.0 https://github.com/hacrex/CapScope.git
+cd CapScope
+make demo     <span class="c-comment"># Synthetic demo on 127.0.0.1:8080, Go 1.26</span></code></pre>
         </div>
 
         <div class="callout info name-note">
@@ -355,14 +360,14 @@ make test     <span class="c-comment"># full test suite</span></code></pre>
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>

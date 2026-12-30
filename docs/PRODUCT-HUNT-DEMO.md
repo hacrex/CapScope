@@ -1,12 +1,36 @@
 # Two containers, one exit code
 
-**Launch tagline**
+## Product Hunt listing
 
-Replay the last minutes of a crashed Docker container.
+**Name** · CapScope
 
-**Short description**
+**Tagline**
 
-CapScope stores Docker logs, metrics and lifecycle events in SQLite. After a container disappears, open the incident to see the final log lines, the last memory samples and the evidence behind the crash assessment. Run it on a single Docker host.
+Replay the last minutes of a crashed container
+
+**Description**
+
+Two containers exited with 137. Which one ran out of memory? CapScope saves logs, resource samples and runtime events in SQLite so you can investigate after a redeploy. Replay the last minutes, check the preceding release and see the evidence behind each crash assessment. Run one self-hosted Go binary with Docker, rootless Podman or a single Kubernetes namespace.
+
+**Details**
+
+- [Website](https://cap-scope.vercel.app/) · [Source](https://github.com/hacrex/CapScope) · [Release and installation](https://github.com/hacrex/CapScope/releases/tag/v1.0.0)
+- Free and open source under the MIT license. Self-hosted.
+- Suggested topics include Developer Tools, Open Source and DevOps.
+
+## Screenshot gallery
+
+The **Marketing preview** workflow creates PNGs from the checked-in [website screenshots](../m-site/assets/screens) and the existing CapScope icon. Download the `capscope-marketing` artifact, select `capscope-logo.png` for the 240 × 240 thumbnail and use the five numbered 1270 × 760 images in order. The remaining images are internal previews. The workflow only generates assets. It does not post to Product Hunt.
+
+| File | Caption |
+| --- | --- |
+| `01-replay.png` | Follow the last memory sample, allocation failure, OOM event, exit and removal in the Incident Time Machine. |
+| `02-shop.png` | Docker recorded an OOM kill for the shop container. A recent deployment gives the team a release to investigate. |
+| `03-blog-events.png` | The blog also exited with 137. Here the recorded event was signal 9, with the sender unknown. |
+| `04-logs.png` | Find slow queries and upstream timeouts in the saved application logs. |
+| `05-access.png` | Check the reverse proxy’s request totals, status codes and top paths. |
+
+To refresh the site captures, run **Marketing preview** on a trusted checkout, inspect the new unnumbered images from the isolated demo, and replace the matching files in `m-site/assets/screens/`. Keep the replay and assessment from the same run. Check the screenshot dimensions and captions in `m-site/index.html`. Run the workflow again to generate the numbered images from the reviewed set.
 
 ## Run the demo
 

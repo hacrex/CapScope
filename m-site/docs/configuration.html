@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Configuration reference — CapScope</title>
-  <meta name="description" content="Every CapScope environment variable with its default and meaning: listen address, SQLite path, Docker host, auth, retention, budgets, redaction, filtering and alert channels.">
+  <meta name="description" content="Key CapScope environment variables with defaults and usage: listen address, SQLite path, Docker host, auth, retention, budgets, redaction, filtering and alert channels.">
   <meta name="theme-color" content="#08090c">
   <meta property="og:title" content="Configuration reference — CapScope">
-  <meta property="og:description" content="Every CapScope environment variable with its default and meaning: listen address, SQLite path, Docker host, auth, retention, budgets, redaction, filtering and alert channels.">
+  <meta property="og:description" content="Key CapScope environment variables with defaults and usage: listen address, SQLite path, Docker host, auth, retention, budgets, redaction, filtering and alert channels.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://capscope.live/docs/configuration.html">
   <meta property="og:image" content="https://capscope.live/assets/og-image.png">
@@ -120,7 +120,7 @@
 
         <div class="callout warn">
           <i data-lucide="shield-alert"></i>
-          <div><b><code>AUTH_PASS</code> is mandatory.</b> The server logs an error and exits on start-up without it. Set <code>ALLOW_NO_AUTH=true</code> only for local testing (<code>make run</code> already does this).</div>
+          <div><b>Local authentication requires <code>AUTH_PASS</code>.</b> The server logs an error and exits on start-up without it. Set <code>ALLOW_NO_AUTH=true</code> only for local testing (<code>make run</code> already does this).</div>
         </div>
 
         <h2 id="core">Core</h2>
@@ -131,7 +131,9 @@
               <tr><td><code>LISTEN</code></td><td><code>:8080</code></td><td>HTTP listen address.</td></tr>
               <tr><td><code>DB_PATH</code></td><td><code>/data/capscope.db</code></td><td>SQLite file — must be on a persistent volume.</td></tr>
               <tr><td><code>DOCKER_HOST</code></td><td><code>unix:///var/run/docker.sock</code></td><td><code>unix://</code> socket or <code>tcp://host:port</code> for a socket proxy.</td></tr>
-              <tr><td><code>AUTH_USER</code> / <code>AUTH_PASS</code></td><td><code>admin</code> / none</td><td>HTTP Basic auth. The server refuses to start without <code>AUTH_PASS</code>.</td></tr>
+              <tr><td><code>AUTH_USER</code> / <code>AUTH_PASS</code></td><td><code>admin</code> / none</td><td>Local authentication. A unique password seeds the first administrator. Changing this variable does not reset a stored password.</td></tr>
+              <tr><td><code>CONTAINER_RUNTIME</code></td><td><code>docker</code></td><td>The standalone server can also collect from <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/PODMAN.md">Podman</a> or <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/KUBERNETES.md">one Kubernetes namespace</a>. Use a separate database for each source.</td></tr>
+              <tr><td><code>OTEL_LISTEN</code> and <code>OTEL_INGEST_TOKEN</code></td><td>off</td><td>Enable a separate <a href="traces.html#ingestion">OTLP/HTTP listener</a> with a dedicated bearer token.</td></tr>
               <tr><td><code>ALLOW_NO_AUTH</code></td><td><code>false</code></td><td>Run without auth. Local testing only.</td></tr>
               <tr><td><code>LOG_LEVEL</code></td><td><code>info</code></td><td><code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code> — CapScope's own logs.</td></tr>
             </tbody>
@@ -245,6 +247,7 @@
         </div>
 
         <h2 id="example">Full example</h2>
+        <p>First <a href="../guides/docker.html#run">load or build the v1.0.0 image</a> and export a unique <code>CAPSCOPE_AUTH_PASS</code> in your shell.</p>
         <div class="code-block">
           <div class="code-head">
             <span>docker-compose.yml</span>
@@ -252,11 +255,12 @@
           </div>
           <pre><code><span class="c-key">services</span>:
   <span class="c-key">capscope</span>:
-    <span class="c-key">image</span>: ghcr.io/hacrex/capscope:latest
-    <span class="c-key">ports</span>: [<span class="c-str">"8080:8080"</span>]
+    <span class="c-key">image</span>: ghcr.io/hacrex/capscope:v1.0.0
+    <span class="c-key">pull_policy</span>: never
+    <span class="c-key">ports</span>: [<span class="c-str">"127.0.0.1:8080:8080"</span>]
     <span class="c-key">environment</span>:
       <span class="c-key">AUTH_USER</span>: admin
-      <span class="c-key">AUTH_PASS</span>: <span class="c-str">"${CAPSCOPE_PASS:?required}"</span>
+      <span class="c-key">AUTH_PASS</span>: <span class="c-str">"${CAPSCOPE_AUTH_PASS:?required}"</span>
       <span class="c-key">MAX_DB_MB</span>: <span class="c-num">2048</span>
       <span class="c-key">LOG_RETENTION</span>: 14d
       <span class="c-key">SNAPSHOT_RETENTION</span>: 90d
@@ -345,14 +349,14 @@
             <li><a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">GitHub repository</a></li>
             <li><a href="https://github.com/hacrex/CapScope/issues" target="_blank" rel="noopener">Issues</a></li>
             <li><a href="https://github.com/hacrex/CapScope/discussions" target="_blank" rel="noopener">Discussions</a></li>
-            <li><a href="https://pkg.go.dev/github.com/hacrex/CapScope" target="_blank" rel="noopener">Go reference</a></li>
+            <li><a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/RECORDER.md" target="_blank" rel="noopener">Recorder guide</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
         <p style="margin:0;">© 2026 CapScope · MIT License · Not affiliated with Docker, CapRover, Coolify or Portainer.</p>
         <div class="fb-right">
-          <span class="mono">v0.6 · Go 1.24</span>
+          <span class="mono">v1.0.0 · Go 1.26</span>
           <a href="https://github.com/hacrex/CapScope" target="_blank" rel="noopener">Star on GitHub</a>
         </div>
       </div>
