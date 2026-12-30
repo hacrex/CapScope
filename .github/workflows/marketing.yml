@@ -1,0 +1,52 @@
+name: Marketing preview
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'm-site/**'
+      - 'scripts/marketing.cjs'
+      - '.github/workflows/marketing.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Prepare the synthetic demo
+        run: |
+          CGO_ENABLED=0 go build -trimpath -tags "sqlite_omit_load_extension fts5" -o "$RUNNER_TEMP/capscope" ./cmd/capscope
+          CGO_ENABLED=0 go run -trimpath -tags "sqlite_omit_load_extension fts5" ./cmd/seed-demo "$RUNNER_TEMP/demo.db"
+          npm install --prefix "$RUNNER_TEMP/driver" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+      - name: Capture the dashboard and check the marketing site
+        run: |
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" DB_PATH="$RUNNER_TEMP/demo.db" \
+            DOCKER_HOST="unix://$RUNNER_TEMP/disconnected.sock" ALLOW_NO_AUTH=true \
+            LISTEN=127.0.0.1:18080 "$RUNNER_TEMP/capscope" > "$RUNNER_TEMP/demo.log" 2>&1 &
+          server=$!
+          python3 -m http.server 18081 --bind 127.0.0.1 --directory m-site &
+          site=$!
+          trap 'kill "$server" "$site" || true' EXIT
+          for port in 18080 18081; do
+            curl -fsS --retry 8 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/" >/dev/null
+          done
+          kill -0 "$server" "$site"
+          NODE_PATH="$RUNNER_TEMP/driver/node_modules" CAPSCOPE_CHROME_PATH="$(command -v google-chrome)" \
+            node scripts/marketing.cjs "$RUNNER_TEMP/marketing"
+      - name: Save previews for review
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capscope-marketing
+          path: ${{ runner.temp }}/marketing/*.png
+          if-no-files-found: error
+          retention-days: 7
