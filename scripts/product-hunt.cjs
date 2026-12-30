@@ -53,5 +53,9 @@ module.exports = async (browser, out) => {
     if (!fits) throw Error('Slide overflow: '+id);
     await page.screenshot({path:path.join(out, '0'+(i+1)+'-'+id+'.png')});
   }
+  await page.setViewportSize({width:240,height:240});
+  await page.setContent(`<style>body{margin:0}</style><img width="240" height="240" src="${await image('icon-512')}">`);
+  await page.locator('img').evaluate(img => img.decode());
+  await page.screenshot({path:path.join(out,'capscope-logo.png')});
   await page.close();
 };

@@ -152,15 +152,14 @@
         </div>
 
         <h2 id="common">Docker deployment checklist</h2>
-        <p>The image ships everything a PaaS expects: a plain <code>Dockerfile</code>, <code>EXPOSE 8080</code>, a <code>VOLUME /data</code>, a built-in <code>HEALTHCHECK</code> and an unauthenticated <code>GET /healthz</code> endpoint. Whatever the platform, these six rules always apply:</p>
+        <p>The image ships everything a PaaS expects: a plain <code>Dockerfile</code>, <code>EXPOSE 8080</code>, a <code>VOLUME /data</code>, a built-in <code>HEALTHCHECK</code> and an unauthenticated <code>GET /healthz</code> endpoint. For Docker hosts, check the following before deployment.</p>
 
         <ul class="ticklist good">
           <li><i data-lucide="circle-check"></i><span><b>Set <code>AUTH_PASS</code></b> to a long random password — the server refuses to start without it (unless you explicitly set <code>ALLOW_NO_AUTH=true</code> for a private test).</span></li>
           <li><i data-lucide="circle-check"></i><span><b>Persist <code>/data</code> on a volume.</b> The SQLite database — logs, metrics, snapshots, alert state — lives there and dies on redeploy without it.</span></li>
           <li><i data-lucide="circle-check"></i><span><b>Give CapScope Docker API access:</b> mount <code>/var/run/docker.sock</code>, or (safer, no socket in CapScope) point <code>DOCKER_HOST</code> at a read-only socket proxy.</span></li>
           <li><i data-lucide="circle-check"></i><span><b>Exactly one replica.</b> Each instance writes the same SQLite file — two writers corrupt the database.</span></li>
-          <li><i data-lucide="circle-check"></i><span><b>HTTPS in front.</b> The app listens on <code>8080</code>; Credentials travel in clear text on plain HTTP.</span></li>
-          <li><i data-lucide="circle-check"></i><span><b>Kubernetes</b> uses the namespace API with chart 0.2.0. See <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/docs/KUBERNETES.md">required permissions and polling limits</a>.</span></li>
+          <li><i data-lucide="circle-check"></i><span><b>HTTPS in front.</b> The app listens on <code>8080</code>. Credentials travel in clear text on plain HTTP.</span></li>
         </ul>
 
         <div class="callout info">
@@ -190,8 +189,9 @@
               <tr><td>Coolify</td><td><a href="coolify.html">Coolify guide</a></td><td>Dockerfile resource + socket proxy volume</td></tr>
               <tr><td>Dokploy</td><td><a href="dokploy.html">Dokploy guide</a></td><td>compose service, Swarm single-node caveat</td></tr>
               <tr><td>Dokku</td><td><a href="dokku.html">Dokku guide</a></td><td><code>git push</code> + <code>storage:mount</code> overrides</td></tr>
-              <tr><td>Portainer / plain Docker</td><td><a href="portainer.html">Portainer &amp; others</a></td><td>paste the compose stack</td></tr>
-              <tr><td>Podman</td><td><a href="portainer.html#podman">Portainer &amp; others — Podman</a></td><td>same image; mount the Podman API socket instead of <code>docker.sock</code></td></tr>
+              <tr><td>Portainer / plain Docker</td><td><a href="portainer.html">Portainer &amp; others</a></td><td>select the repository and Compose path</td></tr>
+              <tr><td>Podman</td><td><a href="portainer.html#podman">Portainer &amp; others — Podman</a></td><td>set <code>CONTAINER_RUNTIME=podman</code> and a private <code>PODMAN_SOCKET</code></td></tr>
+              <tr><td>Kubernetes</td><td><a href="portainer.html#kubernetes">Kubernetes and Helm</a></td><td>one namespace, a service account, a password Secret and an image available to the nodes</td></tr>
             </tbody>
           </table>
         </div>

@@ -183,13 +183,7 @@ unset AUTH_PASS</code></pre>
         </div>
 
         <h2 id="swarm">Swarm / <code>docker stack deploy</code></h2>
-        <div class="code-block">
-          <div class="code-head">
-            <span>bash</span>
-            <button class="copy-btn" data-copy type="button"><i data-lucide="copy"></i><span data-copy-label>Copy</span></button>
-          </div>
-          <pre><code>docker stack deploy -c deploy/docker-compose.yml capscope</code></pre>
-        </div>
+        <p>Build or load the v1.0.0 image on the target node before deploying a stack. The Compose example builds locally. For Swarm, replace the build directive with a pinned image available to the selected node, run one replica and keep the data volume on that node. Publish only through an authenticated HTTPS endpoint.</p>
         <div class="callout warn">
           <i data-lucide="circle-alert"></i>
           <div><b>Swarm caveat:</b> CapScope only sees containers on the node its task is scheduled on, because it reads the host socket. Pin it to the node with the most containers using placement constraints if you run several nodes.</div>

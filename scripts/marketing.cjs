@@ -59,7 +59,7 @@ async function preview(browser) {
     await page.setViewportSize({width,height:900});
     await page.emulateMedia({colorScheme:scheme,reducedMotion:'reduce'});
     await page.goto(site);
-    await page.evaluate(() => Promise.all(Array.from(document.images, img => img.decode())));
+    await page.evaluate(() => Promise.all(Array.from(document.querySelectorAll('img[src]'), img => img.decode())));
     await page.screenshot({path:output('home-'+width),fullPage:true});
     await fits();
     if (width < 860) await page.locator('[data-nav-toggle]').click();
@@ -68,13 +68,15 @@ async function preview(browser) {
     for (const view of await page.locator('[data-view]').all()) {
       await view.click();
       assert.equal(await page.locator('[data-view][aria-current]').count(),1);
-      assert.equal(await view.getAttribute('href'), await page.locator('#story-image').getAttribute('src').then(url=>new URL(url).pathname.slice(1)));
+      const source = await page.locator('#story-image').getAttribute('src');
+      assert.equal(new URL(source,site).pathname, '/'+await view.getAttribute('href'));
       await page.locator('#story-image').evaluate(img => img.decode());
       await fits();
     }
     await page.locator('#story-zoom').focus();
     await page.keyboard.press('Enter');
     await page.locator('#viewer[open]').waitFor();
+    await page.locator('#full-image').evaluate(img => img.decode());
     await page.keyboard.press('Escape');
     await page.locator('#viewer').waitFor({state:'hidden'});
   }
