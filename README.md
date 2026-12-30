@@ -11,7 +11,7 @@ Two containers exited with code 137. Docker recorded an out-of-memory kill for o
 
 Open **Crashes** and choose an incident. The **Incident Time Machine** puts lifecycle events, logs, CPU, memory and the latest deploy marker in time order. The crash assessment shows which facts support its conclusion and what to check next. Exit 137 alone leaves the cause unknown.
 
-[Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md) · [Download v1.0.0](https://github.com/hacrex/CapScope/releases/tag/v1.0.0) · [Upgrade safely](docs/RELEASE.md)
+[Crash playground](https://cap-scope.vercel.app/playground.html) · [Connect an MCP client](docs/MCP.md) · [Try the two-incident demo](docs/PRODUCT-HUNT-DEMO.md) · [Deploy on Docker](#quick-start) · [Explore the recorder API](docs/RECORDER.md) · [Download v1.0.0](https://github.com/hacrex/CapScope/releases/tag/v1.0.0) · [Upgrade safely](docs/RELEASE.md)
 
 One Go binary with an embedded dashboard. No external database is required.
 

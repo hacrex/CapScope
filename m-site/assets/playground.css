@@ -1,0 +1,28 @@
+.bar, .cases {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+header.bar {padding-block:18px}
+.lab {max-width:1040px; margin:32px auto 64px}
+.lab h1 {font-size:clamp(36px,6vw,68px); letter-spacing:-.055em; margin:8px 0}
+.lab h1 em, #clock, #memory, .foot a:last-child {color:var(--accent-text); font-style:normal}
+.lab h2 {font-size:19px; letter-spacing:-.02em; margin:0}
+.lab p {max-width:68ch; margin:6px 0; color:var(--text-2)}
+.lab button {cursor:pointer; min-height:44px}
+.lab button:not(.btn) {font:inherit; background:transparent; border:1px solid var(--border); border-radius:9px; padding:8px 15px; color:inherit}
+.lab button:disabled {opacity:.4; cursor:default}
+.cases {justify-content:start; margin:26px 0 14px}
+.lab button:is([aria-pressed=true],[aria-current=true],:hover):not(.btn) {background:var(--surface-3); border-color:var(--accent); color:var(--accent-text)}
+.desk {display:grid; grid-template-columns:1.35fr 1fr; gap:16px}
+.desk section {min-width:0; padding:clamp(14px,2vw,24px); background:var(--surface); border:1px solid var(--border); border-radius:var(--radius)}
+.meter, #clock, #count, #events time, #image {font:14px var(--font-mono)}
+.meter {margin:28px 0 10px; display:flex; flex-wrap:wrap; gap:12px}
+.lab svg, #seek {width:100%; display:block}
+#seek {accent-color:var(--accent); cursor:pointer; margin:12px 0 18px; height:24px}
+.controls {justify-content:start}
+#play {min-width:92px}
+.finding {border-top:1px solid var(--border); padding-top:20px; margin-top:22px}
+.lab .hint {font-size:14px; margin-bottom:14px}
+#events {display:grid; gap:6px}
+.lab #events button {display:grid; grid-template-columns:58px 1fr; align-items:center; padding:9px; text-align:left; font-size:14px; line-height:1.4}
+#events time {font-size:12px; color:var(--text-2)}
+#events button[data-future=true] {color:var(--text-2); border-style:dashed}
+.foot {margin:18px 0}
+@media(max-width:760px) {.desk {grid-template-columns:1fr} .lab {margin-top:16px} .controls {gap:5px} .lab .controls button {padding:8px 11px}}

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crash playground · CapScope</title>
+  <meta name="description" content="Replay two synthetic Docker crashes. Follow memory samples, logs and runtime events to find out what exit 137 means.">
+  <link rel="canonical" href="https://capscope.live/playground.html">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/playground.css">
+  <script src="assets/script.js" defer></script>
+  <script src="assets/playground.js" defer></script>
+</head>
+<body>
+  <header class="container bar">
+    <a class="brand" href="./"><img src="assets/ghost-192.png" width="36" height="36" alt="">CapScope</a>
+    <button class="btn btn-outline btn-sm" data-theme-toggle>Theme</button>
+  </header>
+  <main class="container lab">
+    <div class="kicker">Crash playground · Synthetic data</div>
+    <h1>Two exits. <em>One code.</em></h1>
+    <p>Both containers exited with 137. Which one ran out of memory? Step through the evidence to find out.</p>
+    <noscript>Enable JavaScript to replay the sample incidents.</noscript>
+    <div class="cases" role="group" aria-label="Choose a recording">
+      <button data-case="shop">01 &nbsp; shop</button>
+      <button data-case="blog">02 &nbsp; blog</button>
+    </div>
+    <div class="desk">
+      <section aria-label="Incident player">
+        <div class="bar"><strong id="image"></strong><output id="clock"></output></div>
+        <div class="meter"><strong id="memory"></strong> <span id="cpu"></span></div>
+        <svg viewBox="0 0 600 165" role="img" aria-label="Memory samples over time, dashed line at 512 MiB">
+          <path d="M0 10H600" stroke="var(--err)" stroke-dasharray="6 6"/>
+          <path d="M0 85H600M0 160H600" stroke="var(--border)"/>
+          <polyline id="trace" fill="none" stroke="var(--accent)" stroke-width="3"/>
+          <circle id="point" r="6" fill="var(--accent)"/>
+          <path id="cursor" stroke="currentColor" opacity=".6"/>
+        </svg>
+        <input type="range" min="0" value="0" id="seek" aria-label="Jump to evidence">
+        <div class="bar controls">
+          <button id="prev" aria-label="Previous step">←</button>
+          <button id="play" class="btn btn-primary">Replay</button>
+          <button id="next" aria-label="Next step">→</button>
+          <button id="end">End</button>
+        </div>
+        <div class="finding" role="status"><h2 id="finding"></h2><p id="why"></p></div>
+      </section>
+      <section aria-labelledby="feed">
+        <div class="bar"><h2 id="feed">Evidence</h2><span id="count"></span></div>
+        <p class="hint">Select an event to jump to it.</p>
+        <div id="events"></div>
+      </section>
+    </div>
+    <div class="bar foot"><a id="save" class="btn btn-outline">Download sample JSON</a><a href="./#install">Install CapScope →</a></div>
+    <p class="hint">Runs in your browser with sample data only. No Docker connection or credentials required.</p>
+  </main>
+</body>
+</html>
