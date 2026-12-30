@@ -10,7 +10,7 @@ Replay the last minutes of a crashed container
 
 **Description**
 
-When a container disappears, its last log lines can disappear with it. CapScope saves logs, resource samples and lifecycle events in SQLite. Replay an incident, check the preceding deploy and see whether the runtime recorded an out-of-memory kill. Exit 137 alone leaves the cause open. Self-host one Go binary with Docker, rootless Podman or a single Kubernetes namespace.
+Two containers exited with 137. Which one ran out of memory? CapScope saves logs, resource samples and runtime events in SQLite so you can investigate after a redeploy. Replay the last minutes, check the preceding release and see the evidence behind each crash assessment. Run one self-hosted Go binary with Docker, rootless Podman or a single Kubernetes namespace.
 
 **Details**
 

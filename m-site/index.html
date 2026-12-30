@@ -89,7 +89,7 @@
         <div>
           <a class="release" href="https://github.com/hacrex/CapScope/releases/tag/v1.0.0"><span>v1.0.0</span> Release notes <span aria-hidden="true">↗</span></a>
           <h1>Replay a container’s <em>last minutes.</em></h1>
-          <p class="lead-copy">When a container disappears, CapScope keeps its final logs, resource samples and runtime events. Step through the crash to see what happened before exit.</p>
+          <p class="lead-copy">CapScope saves logs, resource samples and runtime events in SQLite. Investigate a crash even after Docker, Podman or Kubernetes has replaced the container.</p>
           <div class="actions">
             <a class="btn btn-primary" href="#install">Get CapScope <span aria-hidden="true">↓</span></a>
             <a class="btn btn-outline" href="#features">Compare two crashes</a>
@@ -139,6 +139,11 @@
           <figcaption><span>Synthetic demo · CapScope v1.0.0</span><span>Enlarge ↗</span></figcaption>
         </figure>
       </div>
+      <div class="tools" aria-label="Related features">
+        <p><a class="more" href="docs/alerts.html">Catch restart loops ↗</a>Set alerts for repeated exits, missing logs and resource thresholds.</p>
+        <p><a class="more" href="docs/api.html#sql">Search older logs ↗</a>Use full-text search or read-only SQL to compare incidents across releases.</p>
+        <p><a class="more" href="docs/api.html#snapshots">Export a recording ↗</a>Download the evidence as JSON. Check for sensitive details before sharing. Redaction is best effort.</p>
+      </div>
     </section>
 
     <section class="setup" id="install" aria-labelledby="setup-title">
@@ -174,12 +179,14 @@ make demo</code></pre>
     <div class="full-frame"><img alt="" id="full-image"></div>
   </dialog>
   <footer class="site-footer">
-    <div class="container footer-bottom">
-      <a class="brand" href="./"><img src="assets/ghost-192.png" alt="" width="32" height="32">CapScope</a>
-      <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/LICENSE">MIT license</a>
-      <a href="docs/index.html">Documentation</a>
-      <a href="https://github.com/hacrex/CapScope/issues">Report an issue</a>
-      <a href="https://github.com/hacrex/CapScope/releases/tag/v1.0.0">Release notes</a>
+    <div class="container">
+      <div class="footer-bottom">
+        <a class="brand" href="./"><img src="assets/ghost-192.png" alt="" width="32" height="32">CapScope</a>
+        <a href="https://github.com/hacrex/CapScope/blob/v1.0.0/LICENSE">MIT license</a>
+        <a href="docs/index.html">Documentation</a>
+        <a href="https://github.com/hacrex/CapScope/issues">Report an issue</a>
+        <a href="https://github.com/hacrex/CapScope/releases/tag/v1.0.0">Release notes</a>
+      </div>
     </div>
   </footer>
 </body>

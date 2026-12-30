@@ -239,7 +239,7 @@ unset CAPSCOPE_AUTH_PASS</code></pre>
         <div class="steps">
           <div class="step">
             <h3>Health endpoint</h3>
-            <p><code>curl -k http://localhost:8080/healthz</code> returns <code>200</code>. The path is auth-free by design so proxies and monitors can probe it.</p>
+            <p><code>curl -fsS http://127.0.0.1:8080/healthz</code> returns <code>200</code>. The path is auth-free by design so proxies and monitors can probe it.</p>
           </div>
           <div class="step">
             <h3>Log in and check the sidebar</h3>
