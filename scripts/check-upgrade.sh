@@ -16,3 +16,16 @@ git archive "$old" go.mod go.sum cmd/capscope cmd/seed-demo internal | tar -xf -
     go build -mod=readonly -trimpath -tags "sqlite_omit_load_extension fts5" -o "$tmp/old" ./cmd/capscope
 )
 python3 tests/integration/upgrade.py "$tmp/seed" "$tmp/old" "$candidate"
+
+# Compile the exact v1.0.0 release sources in a separate tree.
+stable=e5506872a4c111123068fe214319d5b30fe56342
+test "$(git show "$stable:VERSION")" = v1.0.0
+mkdir "$tmp/stable"
+git archive "$stable" go.mod go.sum cmd/capscope cmd/seed-demo internal | tar -xf - -C "$tmp/stable"
+(
+    cd "$tmp/stable"
+    export CGO_ENABLED=0 GOWORK=off
+    go build -mod=readonly -trimpath -tags "sqlite_omit_load_extension fts5" -o "$tmp/seed100" ./cmd/seed-demo
+    go build -mod=readonly -trimpath -tags "sqlite_omit_load_extension fts5" -ldflags "-X main.version=v1.0.0" -o "$tmp/server100" ./cmd/capscope
+)
+python3 tests/integration/upgrade.py "$tmp/seed100" "$tmp/server100" "$candidate" --from-v1

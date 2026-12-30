@@ -4,7 +4,7 @@ This collector runs in `serve` mode. It reads one namespace through the Kubernet
 
 ## Install from source
 
-Follow the [Helm chart guide](../deploy/charts/capscope/README.md). Chart 0.2.0 selects the Kubernetes collector and uses a namespace Role by default. The standalone Go binary still defaults to Docker. Use the v1.0.0 image archive on AMD64 nodes or build for your target architecture from the same tag.
+Follow the [Helm chart guide](../deploy/charts/capscope/README.md). Chart 0.2.1 selects the Kubernetes collector and uses a namespace Role by default. The standalone Go binary still defaults to Docker. Use the v1.0.1 image archive on AMD64 nodes or build for your target architecture from the same tag.
 
 ## Configuration
 

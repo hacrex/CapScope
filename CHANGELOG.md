@@ -1,5 +1,12 @@
 # CapScope Changelog
 
+## v1.0.1
+
+- Replay an incident from a local MCP client. The new tool shares the recorder API's evidence and redaction logic. [Client setup and compatibility changes](docs/MCP.md).
+- Require an active admin session, keep logs off protocol stdout and return JSON in MCP text content. Raw SQL and Ollama now require explicit configuration.
+- Compare OOM and SIGKILL examples in the [crash playground](https://cap-scope.vercel.app/playground.html).
+- Package Helm chart 0.2.1 and rehearse upgrades and recovery from both v0.6 and v1.0.0.
+
 ## v1.0.0 — 2026-12-29
 
 ### Release highlights
