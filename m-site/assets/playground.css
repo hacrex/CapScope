@@ -1,5 +1,13 @@
 .bar, .cases {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
 header.bar {padding-block:18px}
+.bar .mode-switch {min-height:44px; min-width:122px; padding:8px 10px; transition:none}
+.mode-switch span {display:inline-flex; gap:7px; align-items:center}
+html[data-theme="light"] .mode-switch .to-light,
+html:not([data-theme="light"]) .mode-switch .to-dark {display:none}
+@media(max-width:360px) {
+  header.bar {padding-inline:12px; gap:4px}
+  header.bar .brand {font-size:18px; gap:6px}
+}
 .lab {max-width:1040px; margin:32px auto 64px}
 .lab h1 {font-size:clamp(36px,6vw,68px); letter-spacing:-.055em; margin:8px 0}
 .lab h1 em, #clock, #memory, .foot a:last-child {color:var(--accent-text); font-style:normal}

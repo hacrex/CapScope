@@ -59,10 +59,32 @@ async function preview(browser) {
     await page.setViewportSize({width,height:900});
     await page.emulateMedia({colorScheme:scheme,reducedMotion:'reduce'});
     await page.goto(site);
+    await page.evaluate(() => localStorage.removeItem('capscope-theme'));
     await page.locator('a[href="playground.html"]').first().click();
     await fits();
     assert.equal(await page.innerText('#finding'),'Out of memory confirmed');
     await page.screenshot({path:output('playground-'+width),fullPage:true});
+    const toggle = page.locator('[data-theme-toggle]');
+    const checkTheme = async mode => {
+      const light = mode === 'light';
+      const target = light ? 'Dark' : 'Light';
+      assert.equal(await page.locator('html').getAttribute('data-theme'),mode);
+      assert.equal((await toggle.innerText()).trim(),target+' mode');
+      assert.equal(await toggle.getAttribute('aria-label'),'Switch to '+target.toLowerCase()+' mode');
+      assert.equal(await toggle.locator('svg:visible').count(),1);
+      assert.ok((await toggle.boundingBox()).height >= 44);
+      assert.equal(await page.locator('body').evaluate(b => getComputedStyle(b).backgroundColor),
+        light ? 'rgb(255, 255, 255)' : 'rgb(8, 9, 12)');
+      await fits();
+    };
+    await checkTheme(scheme);
+    const other = scheme === 'dark' ? 'light' : 'dark';
+    await toggle.click();
+    await checkTheme(other);
+    await page.reload();
+    await checkTheme(other);
+    await toggle.press('Space');
+    await checkTheme(scheme);
     await page.click('#play');
     await page.click('#play');
     assert.equal(await page.innerText('#play'),'Play');

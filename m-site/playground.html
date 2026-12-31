@@ -3,10 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090c">
   <title>Crash playground · CapScope</title>
   <meta name="description" content="Replay two synthetic Docker crashes. Follow memory samples, logs and runtime events to find out what exit 137 means.">
   <link rel="canonical" href="https://capscope.live/playground.html">
   <link rel="icon" href="assets/favicon.svg">
+  <script>
+    // Apply the saved preference before the stylesheets paint the first frame.
+    (function () {
+      var theme;
+      try { theme = localStorage.getItem("capscope-theme"); } catch (e) {}
+      if (theme !== "light" && theme !== "dark") {
+        theme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      }
+      document.documentElement.setAttribute("data-theme", theme);
+    })();
+  </script>
   <link rel="stylesheet" href="assets/style.css">
   <link rel="stylesheet" href="assets/playground.css">
   <script src="assets/script.js" defer></script>
@@ -15,7 +27,21 @@
 <body>
   <header class="container bar">
     <a class="brand" href="./"><img src="assets/ghost-192.png" width="36" height="36" alt="">CapScope</a>
-    <button class="btn btn-outline btn-sm" data-theme-toggle>Theme</button>
+    <button class="btn btn-outline btn-sm mode-switch" type="button" data-theme-toggle>
+      <span class="to-light">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>
+        </svg>
+        Light mode
+      </span>
+      <span class="to-dark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>
+        </svg>
+        Dark mode
+      </span>
+    </button>
   </header>
   <main class="container lab">
     <div class="kicker">Crash playground · Synthetic data</div>
